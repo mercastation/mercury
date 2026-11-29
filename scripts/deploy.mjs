@@ -88,7 +88,7 @@ if (!isThePublicRepository(origin)) {
     'so a release from here would put that code on agentbox.ac and into every Agentbox\'s updates.',
     '',
     'To update only the cloud machines from here, run: node scripts/run.mjs scripts/cloud-setup.mjs',
-    'Agentbox itself releases from ~/Desktop/dev/agentbox-team.');
+    'Agentbox itself releases from ~/Desktop/dev/agentbox-team.'); // public-check: allow (MERCURY: Agentbox's own line, public in its repository)
 }
 let dirty = quiet('git', ['status', '--porcelain', '--untracked-files=no']).out;
 const changed = dirty ? dirty.split('\n').map((l) => l.trim().split(/\s+/).pop()) : [];
