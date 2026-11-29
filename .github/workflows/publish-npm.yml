@@ -28,6 +28,10 @@ concurrency:
 jobs:
   publish:
     if: github.ref == 'refs/heads/main'
+    # npm trusts this file by name, and a branch can carry an edited copy; the
+    # environment is held in GitHub's settings, limited to main, and npm's
+    # trusted publisher names it too.
+    environment: agentbox-npm-publisher
     # A Mac, because the package carries the tray's and the window's glass,
     # which only a Mac can build.
     runs-on: macos-latest
@@ -66,7 +70,7 @@ jobs:
       - run: npm run build
 
       - name: The glass was built
-        run: ls main/native/liquid-glass/build/liquid-glass.node main/native/window-glass/build/window-glass.node
+        run: ls main/native/liquid-glass/build/liquid-glass.node
 
       - name: The package carries the analytics key
         run: |

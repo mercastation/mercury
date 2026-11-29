@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import { clock, type MeetingCard, type MeetingPress } from '../meeting-card';
 import { CloseIcon, RailCard, SIDE_SAY } from './SidebarUpdate';
+import { SidebarGlyph } from './SidebarGlyph';
 
 export function RecordIcon() {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.8) translate(-12 -12)" strokeWidth="1.5625"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></g></svg>;
@@ -30,7 +31,7 @@ export function SidebarMeeting({ card, collapsed, rail = false, onPress, onClose
   }, [card.clockFrom]);
 
   const time = card.clockFrom == null ? null : clock(now - card.clockFrom);
-  const icon = card.live ? <LiveDot /> : <RecordIcon />;
+  const icon = card.live ? <LiveDot /> : <SidebarGlyph name="record" />;
   const heading = time ? `${card.title} · ${time}` : card.title;
   const { press } = card;
   const row = <button type="button" className="sb-update-row" title={card.text ? `${heading}. ${card.text}` : heading} aria-label={press?.label ?? heading} disabled={!press} onClick={press ? () => onPress(press.action) : undefined}>

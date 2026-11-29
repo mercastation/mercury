@@ -174,7 +174,7 @@ export const OPEN_SETTINGS = 'zero:open-settings-here';
 
 /** The Settings pages a caller may name, as the menu lists them (`SETTINGS_PAGES` in renderer/src/settings-search.ts). */
 export const SETTINGS_PAGE_IDS: readonly string[] = Object.freeze([
-  'general', 'appearance', 'shortcuts', 'phone', 'alpha',
+  'general', 'appearance', 'shortcuts', 'phone',
   'claude', 'codex', 'antigravity', 'running', 'instructions',
   'projects', 'files', 'team', 'rooms', 'cloud',
 ]);

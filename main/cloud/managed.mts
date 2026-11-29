@@ -62,6 +62,7 @@ export interface CloudReply {
   events?: CloudEvent[];
   files?: unknown[];
   calls?: { conn: string; id: unknown; go: boolean }[];
+  upMs?: number;
 }
 
 export interface CloudPayload {

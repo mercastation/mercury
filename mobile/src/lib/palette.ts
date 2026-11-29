@@ -4,6 +4,8 @@
 import { matchesQuery, rankMatches } from '../../../renderer/src/palette-rows';
 import { cloudCommands, type CloudMode } from '../../../renderer/src/cloud-menu';
 import { moveProduct } from '../../../shared/rank.mts';
+import { outsideCommands } from '../../../renderer/src/outside-agents';
+import type { AgentMode } from '../../../renderer/src/types';
 import type { PlaceId } from './groups';
 import type { PhoneLook } from './look';
 import type { Change } from './settings-view';
@@ -23,6 +25,8 @@ export interface ComputerFacts {
   paused: boolean; projects: readonly { slug: string; name: string }[]; order: readonly string[];
   /** Null when the computer is not set up for the cloud. */
   cloud?: { mode: CloudMode; whenOn?: Exclude<CloudMode, 'mac'> } | null;
+  /** When terminal sessions show; none until the computer has said. */
+  outside?: AgentMode;
 }
 
 /** The desktop's ⌘K rows for the computer (renderer/src/components/Palette.tsx), in its words. */
@@ -37,6 +41,9 @@ function computerCommands(c: ComputerFacts): PhoneCommand[] {
       ...(r.hint ? { aside: r.hint } : {}),
       keywords: 'cloud where threads run computer overflow everything move on off', act: set('cloudRuns', r.mode), typed: true as const,
     })) : []),
+    ...(c.outside ? outsideCommands(c.outside).map((r) => ({
+      id: r.id, label: r.label, ...(r.hint ? { aside: r.hint } : {}), keywords: r.keywords, act: set('outsideAgents', r.to), typed: true as const,
+    })) : []),
     { id: 'usage', label: 'Usage and limits', aside: 'Settings', keywords: 'usage limit limits left remaining quota accounts week session', act: { push: '/settings/claude' } },
     ...c.projects.map((p, i) => ({
       id: `rank-${p.slug}`, label: `Rank ${p.name} first`,
@@ -47,7 +54,7 @@ function computerCommands(c: ComputerFacts): PhoneCommand[] {
 }
 
 export function phoneCommands({ team, mates = [], groups = [], looks = [], pages = [], computer = null }: {
-  /** A team is on: In progress, Later and Done sit under Everything else. */
+  /** A team is on (Groups or AI teammates): Chats is a place. */
   team: boolean;
   mates?: readonly { id: string; name: string; paused?: boolean }[];
   groups?: readonly { id: string; name: string }[];
@@ -59,10 +66,7 @@ export function phoneCommands({ team, mates = [], groups = [], looks = [], pages
   return [
     { id: 'new', label: 'New thread', keywords: 'compose write task', act: { push: '/new' } },
     { id: 'inbox', label: 'Go to Inbox', keywords: 'needs you home list threads', act: { go: 'inbox' } },
-    ...(team ? [
-      { id: 'everything', label: 'Go to Everything else', keywords: 'team board cards', act: { go: 'everything' as const } },
-      { id: 'chats', label: 'Go to Chats', keywords: 'groups messages people', act: { go: 'chats' as const } },
-    ] : []),
+    ...(team ? [{ id: 'chats', label: 'Go to Chats', keywords: 'groups messages people team', act: { go: 'chats' as const } }] : []),
     { id: 'progress', label: 'Go to In progress', keywords: 'running working', act: { go: 'progress' } },
     { id: 'later', label: 'Go to Later', keywords: 'snoozed scheduled', act: { go: 'snoozed' } },
     { id: 'done', label: 'Go to Done', keywords: 'closed finished', act: { go: 'done' } },

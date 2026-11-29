@@ -5,7 +5,7 @@
 import { Redirect } from 'expo-router';
 import { router } from '../../lib/router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, View } from 'react-native';
 import { splitSlug } from '../../../../renderer/src/phone-rows';
 import { GREETING, starterAsks } from '../../../../shared/teammates.mts';
 import { dayOf } from '../../../../renderer/src/teammates/chat-lines';
@@ -52,7 +52,7 @@ export default function NewTeammate() {
   return (
     <Wall>
       <TopBar left={<IconButton label="Back" onPress={back}><Back size={18} /></IconButton>} title="New teammate" />
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: size.inset, paddingBottom: 16 }} keyboardShouldPersistTaps="handled">
           <DayRule label={dayOf(c.now, c.now)} />
           <View style={{ flexDirection: 'row', gap: 12, paddingTop: 16 }}>
@@ -69,7 +69,7 @@ export default function NewTeammate() {
               ? <Pickable style={{ fontSize: 14, color: color.dim }} onPress={() => setSheet(true)}>{where?.name ?? 'Pick a project'}</Pickable>
               : <T style={{ fontSize: 14, color: color.dim }}>{where?.name ?? 'No project on your phone yet'}</T>}
           </View>
-          {!team && <T style={{ marginTop: 18, fontSize: 14, lineHeight: 21, color: color.dim }}>Your computer has not sent your teammates yet. Turn on AI teammates there, in Settings, Alpha features.</T>}
+          {!team && <T style={{ marginTop: 18, fontSize: 14, lineHeight: 21, color: color.dim }}>Your computer has not sent your teammates yet. Turn on AI teammates there, in Settings, General.</T>}
           {error && <T style={{ marginTop: 14, fontSize: 13, color: color.dim }}>{error}</T>}
         </ScrollView>
         <MateComposer mate={null} placeholder="Answer your new teammate" send={(text) => make({ text })} />
