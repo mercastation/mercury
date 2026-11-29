@@ -23,7 +23,11 @@ import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { serveBrowser, testBrowser, type Cookie, type StorageState } from '../main/project-browser/host.mts';
 import { askHost, writeProject } from '../main/project-browser/place.mts';
 
-const chrome = testBrowser();
+// Not inside the ship's sandbox (scripts/lib/branch-sandbox.mjs): Chrome for
+// Testing aborts there, since it must reach launchservicesd and write its
+// Crashpad folder in the home folder, and the sandbox refuses both on purpose.
+// These run in every other whole-suite run.
+const chrome = process.env.AGENTBOX_BRANCH_SANDBOX === '1' ? null : testBrowser();
 const COPY = path.resolve(import.meta.dirname, '..', 'cloud', 'sandbox', 'browser', 'main', 'project-browser', 'cloud-host.mts');
 const text = (r: CallToolResult | null | undefined): string => (r?.content ?? []).map((c) => (c.type === 'text' ? c.text : '')).join('\n');
 

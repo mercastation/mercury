@@ -85,7 +85,11 @@ describe('the project\'s films on the disk', () => {
   });
 });
 
-const chrome = testBrowser();
+// Not inside the ship's sandbox (scripts/lib/branch-sandbox.mjs): Chrome for
+// Testing aborts there, since it must reach launchservicesd and write its
+// Crashpad folder in the home folder, and the sandbox refuses both on purpose.
+// These run in every other whole-suite run.
+const chrome = process.env.AGENTBOX_BRANCH_SANDBOX === '1' ? null : testBrowser();
 
 describe.skipIf(!chrome)('a thread\'s film, on a real Chrome for Testing', { timeout: 90_000 }, () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'project-film-'));

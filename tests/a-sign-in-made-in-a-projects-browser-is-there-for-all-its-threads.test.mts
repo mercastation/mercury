@@ -22,7 +22,11 @@ import { serveBrowser, testBrowser, type BrowserStatus } from '../main/project-b
 import { askHost, profileDir, writeProject } from '../main/project-browser/place.mts';
 import { SIGNING_IN } from '../shared/project-browser.mts';
 
-const chrome = testBrowser();
+// Not inside the ship's sandbox (scripts/lib/branch-sandbox.mjs): Chrome for
+// Testing aborts there, since it must reach launchservicesd and write its
+// Crashpad folder in the home folder, and the sandbox refuses both on purpose.
+// These run in every other whole-suite run.
+const chrome = process.env.AGENTBOX_BRANCH_SANDBOX === '1' ? null : testBrowser();
 const text = (r: CallToolResult | null): string => (r?.content ?? []).map((c) => (c.type === 'text' ? c.text : '')).join('\n');
 const until = async (what: () => boolean | Promise<boolean>, ms = 15_000) => {
   const end = Date.now() + ms;
