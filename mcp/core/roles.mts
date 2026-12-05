@@ -569,7 +569,7 @@ export function buildEngineCommand(
       '--process-model', 'in-process',
       '--model', devinModelSlug(assignment.model, assignment.effort),
       '--respect-workspace-trust', 'false',
-      '--permission-mode', readOnly ? 'auto' : 'accept-edits',
+      '--permission-mode', readOnly ? 'smart' : 'accept-edits',
       '--prompt-file', promptFile,
       '-p',
     ];
@@ -800,10 +800,37 @@ export async function askRole(input: AskRoleInput, ctx: RoleRunContext = {}): Pr
   const itemId = String(env.ZERO_ITEM ?? '').trim() || null;
   const product = String(env.ZERO_PRODUCT ?? '').trim() || null;
   const logFile = roleThreadPath(itemId, env);
-  const priorRecords = readRoleThread(logFile);
+  const activeFile = roleActivePath(logFile);
+  const exchangeId = `rx-${crypto.randomUUID().slice(0, 8)}`;
+  const isWriteRole = ROLE_SPECS[role].access !== 'read';
 
-  const wantResume = input.continueSession !== false && (assignment.engine === 'claude' || assignment.engine === 'antigravity');
+  let releaseLock: (() => void) | null = null;
+  if (isWriteRole) {
+    releaseLock = await acquireWriteLock(
+      writeLockPath(logFile, cwd),
+      { pid: process.pid, role, itemId, ts: now() },
+      { waitMs: ctx.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS, now },
+    );
+  }
+
+  // Register synchronously before any async spawn so parallel calls of the same
+  // read-only role see each other immediately and never collide on `--resume`.
+  const hasConcurrentSameRole = !isWriteRole && readActiveRoleCalls(activeFile).some((c) => c.toRole === role);
+  const priorRecords = readRoleThread(logFile);
+  const wantResume = input.continueSession !== false && !hasConcurrentSameRole && (assignment.engine === 'claude' || assignment.engine === 'antigravity');
   const prevSession = wantResume ? lastSessionForRole(priorRecords, role, assignment.engine, assignment.model) : null;
+
+  writeActiveRoleCall(activeFile, {
+    id: exchangeId,
+    pid: process.pid,
+    fromRole,
+    toRole: role,
+    engine: assignment.engine,
+    model: assignment.model,
+    effort: assignment.effort,
+    message: message.slice(0, 300),
+    startedAt: now(),
+  });
 
   const extraContext = String(input.context ?? '').trim();
   const buildPrompt = (resuming: boolean): string => {
@@ -826,30 +853,6 @@ export async function askRole(input: AskRoleInput, ctx: RoleRunContext = {}): Pr
   );
   const spawnProcess = ctx.spawnProcess ?? ((file, args, opts) => nodeSpawn(file, args, opts));
   const runGit = ctx.runGit ?? defaultRunGit;
-  const isWriteRole = ROLE_SPECS[role].access !== 'read';
-  const activeFile = roleActivePath(logFile);
-  const exchangeId = `rx-${crypto.randomUUID().slice(0, 8)}`;
-
-  let releaseLock: (() => void) | null = null;
-  if (isWriteRole) {
-    releaseLock = await acquireWriteLock(
-      writeLockPath(logFile, cwd),
-      { pid: process.pid, role, itemId, ts: now() },
-      { waitMs: ctx.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS, now },
-    );
-  }
-
-  writeActiveRoleCall(activeFile, {
-    id: exchangeId,
-    pid: process.pid,
-    fromRole,
-    toRole: role,
-    engine: assignment.engine,
-    model: assignment.model,
-    effort: assignment.effort,
-    message: message.slice(0, 300),
-    startedAt: now(),
-  });
 
   try {
     const beforeGit = isWriteRole ? await runGit(['status', '--porcelain'], cwd) : null;
@@ -944,4 +947,28 @@ export async function askRole(input: AskRoleInput, ctx: RoleRunContext = {}): Pr
     clearActiveRoleCall(activeFile, exchangeId);
     releaseLock?.();
   }
+}
+
+export type AskRolesItemResult =
+  | ({ ok: true } & AskRoleResult)
+  | { ok: false; role: string; error: string };
+
+/** Runs multiple specialist role requests concurrently inside one MCP call. */
+export async function askRoles(
+  tasks: readonly AskRoleInput[],
+  ctx: RoleRunContext = {},
+): Promise<{ count: number; succeeded: number; failed: number; results: AskRolesItemResult[] }> {
+  if (!Array.isArray(tasks) || tasks.length === 0) {
+    throw new Error('Pass at least one task to ask_roles.');
+  }
+  const settled = await Promise.all(tasks.map(async (task): Promise<AskRolesItemResult> => {
+    try {
+      const res = await askRole(task, ctx);
+      return { ok: true, ...res };
+    } catch (err) {
+      return { ok: false, role: String(task?.role ?? ''), error: (err as Error)?.message ?? String(err) };
+    }
+  }));
+  const succeeded = settled.filter((r) => r.ok).length;
+  return { count: settled.length, succeeded, failed: settled.length - succeeded, results: settled };
 }

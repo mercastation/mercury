@@ -49,7 +49,7 @@ export function workVerb(name: string | null | undefined): string {
   if (!n) return 'did something';
   if (VERBS[n]) return VERBS[n];
   const mcp = n.startsWith('mcp__') ? n.slice(n.lastIndexOf('__') + 2) : n;
-  if (mcp === 'ask_role' || /^mcp_[a-z0-9_-]+_ask_role$/i.test(mcp)) return 'asked';
+  if (mcp === 'ask_role' || mcp === 'ask_roles' || /^mcp_[a-z0-9_-]+_ask_roles?$/i.test(mcp)) return 'asked';
   return mcp.replace(/_+/g, ' ').trim().toLowerCase() || 'did something';
 }
 
@@ -506,6 +506,10 @@ export function workSubject(input: ToolInput | null | undefined, cwd: Where = ''
     const role = i.role.trim();
     const label = role[0].toUpperCase() + role.slice(1);
     return `${label} · ${i.message.replace(/\s+/g, ' ').trim()}`;
+  }
+  if (Array.isArray(i.tasks) && i.tasks.length > 0) {
+    const names = i.tasks.map((t) => (t && typeof t === 'object' && typeof (t as { role?: unknown }).role === 'string' ? (t as { role: string }).role.trim() : '')).filter(Boolean);
+    if (names.length > 0) return `${names.length} ${names.length === 1 ? 'specialist' : 'specialists'} (${names.join(', ')})`;
   }
   const raw = i.pattern ?? i.query ?? i.to ?? i.url ?? i.prompt ?? '';
   return String(raw).replace(/\s+/g, ' ').trim();

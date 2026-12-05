@@ -192,22 +192,37 @@ export function rolesBrief(config: ModelRolesConfig, { currentRole = 'orchestrat
   if (!config.enabled) return '';
   const active = ROLE_IDS.filter((id) => config.roles[id].enabled);
   if (active.length < 2) return '';
+  const specialists = currentRole === 'orchestrator'
+    ? active.filter((id) => id !== 'orchestrator')
+    : active;
+  if (specialists.length === 0) return '';
+  const hasExplorer = config.roles.explorer.enabled;
+  const hasArchitect = config.roles.architect.enabled;
+  const hasImplementer = config.roles.implementer.enabled;
   const lines = [
-    '# Specialist roles on this thread',
+    '# Orchestrator mode — automatic specialist delegation',
     '',
-    'To save plan limits, this thread shares one working folder across specialist roles running on their own subscriptions.',
-    'Use `ask_role` to converse with another role inside this same thread (it keeps each role\'s session and shared thread notes) and `list_roles` to inspect roles or recent exchanges:',
-    ...active.map((id) => describeAssignment(id, config.roles[id])),
+    'Whichever model started this thread is the **Orchestrator** leading it. To conserve this session\'s plan limits, automatically delegate work via `ask_role` (one specialist) or `ask_roles` (multiple specialists in true parallel) to the specialist subagents below (each runs on its own local subscription inside this same working folder and thread):',
+    ...specialists.map((id) => describeAssignment(id, config.roles[id])),
     '',
-    'Guidelines:',
-    '- Delegate bulk codebase search, file reading, and mechanical gathering to `explorer` first so expensive models keep a small context.',
-    '- Ask `architect` when you need architecture, engineering design, or tricky trade-offs before changing code.',
-    '- Delegate concrete code edits, tests, and long writing to `implementer`; it edits the same task branch directly and returns `changedFiles` + `diffStat` so you can review without re-reading whole files.',
-    '- Read-only roles (`explorer`, `architect`) can run in parallel; write roles serialize automatically on the shared folder to prevent file conflicts.',
-    '- Oversized specialist replies are automatically saved to an artifact file with a compact preview so your context window stays small.',
-    '- Pass crisp, self-contained requests and continue a role\'s session (`continueSession: true`, the default) for follow-up turns.',
+    'Automatic delegation rules (apply by default on every task, without waiting to be asked):',
+    '- **Act as Orchestrator first, not sole worker.** Plan the split, dispatch specialists with `ask_role` / `ask_roles`, synthesize their answers, and keep your own context and plan quota small.',
   ];
-  if (currentRole && isRoleId(currentRole)) {
+  if (hasExplorer) {
+    lines.push('- **Do NOT run exploration loops yourself (`Bash`/`Grep`/`Glob`/`Read`).** If the answer is not already in 1 known file you can read directly, delegate exploration to `explorer` FIRST — never run more than 1–2 quick local lookups yourself before dispatching `explorer`.');
+    lines.push('- **Choose subagent count and fan out with `ask_roles`.** Use `ask_role` (1 `explorer`) for a single area, or **`ask_roles` with 2–4 `explorer` tasks in parallel** (one per module, directory, repo, or independent question) whenever the task spans multiple areas.');
+  }
+  if (hasArchitect) {
+    lines.push('- **Consult `architect` for design & review.** Before non-trivial architecture choices, multi-file refactors, or independent code/infra reviews, call `architect` via `ask_role` (or pair it with `explorer` inside `ask_roles`).');
+  }
+  if (hasImplementer) {
+    lines.push('- **Delegate multi-file edits, tests, and long writing to `implementer`.** It edits this same task branch directly and returns `changedFiles` + `diffStat` so you can verify without re-reading whole files. Write roles serialize automatically on the shared folder.');
+  }
+  lines.push(
+    '- **Prefer `ask_role` / `ask_roles` over built-in subagents (`Agent`, `invoke_subagent`).** Built-in subagents burn this session\'s own plan limits; `ask_role` / `ask_roles` route to the specialist\'s separate subscription. Only use a built-in subagent when project rules explicitly require a specific named repo agent.',
+    '- **Load `ask_role` and `ask_roles` immediately when MCP tools are deferred.** If your CLI defers MCP tools behind `ToolSearch`, select `ask_role` and `ask_roles` on your first turn before exploring the codebase. Oversized replies auto-save to an artifact file with a compact preview.',
+  );
+  if (currentRole && isRoleId(currentRole) && currentRole !== 'orchestrator') {
     lines.push(`- Your role on this turn is \`${currentRole}\`. ${ROLE_SPECS[currentRole].mandate}`);
   }
   return lines.join('\n');

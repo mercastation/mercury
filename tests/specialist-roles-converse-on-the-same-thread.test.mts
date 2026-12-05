@@ -21,6 +21,7 @@ import {
 import {
   acquireWriteLock,
   askRole,
+  askRoles,
   buildEngineCommand,
   devinModelSlug,
   findRoleBinary,
@@ -140,9 +141,14 @@ describe('specialist roles converse on the same thread', () => {
     const on = { ...defaults, enabled: true };
     const brief = rolesBrief(on);
     expect(brief).toContain('ask_role');
+    expect(brief).toContain('ask_roles');
+    expect(brief).toContain('Whichever model started this thread is the **Orchestrator**');
+    expect(brief).toContain('2–4 `explorer` tasks in parallel');
+    expect(brief).toContain('Prefer `ask_role` / `ask_roles` over built-in subagents');
     expect(brief).toContain('Claude Code / fable');
     expect(brief).toContain('Antigravity / gemini-4-neon');
     expect(brief).toContain('Devin / swe-2-1');
+    expect(brief).not.toContain('- orchestrator (');
   });
 
   it('normalizes invalid config entries safely back to defaults', () => {
@@ -219,7 +225,7 @@ describe('specialist roles converse on the same thread', () => {
     expect(expl.args).toContain('--process-model');
     expect(expl.args).toContain('in-process');
     expect(expl.args).toContain('swe-2-1-medium');
-    expect(expl.args).toContain('auto');
+    expect(expl.args).toContain('smart');
     expect(expl.tempFiles).toHaveLength(1);
     for (const f of expl.tempFiles) fs.rmSync(f, { force: true });
 
@@ -363,6 +369,7 @@ describe('specialist roles converse on the same thread', () => {
       const localNames = local.tools.map((t) => t.name);
       expect(localNames).toContain('list_roles');
       expect(localNames).toContain('ask_role');
+      expect(localNames).toContain('ask_roles');
       local.claims._stop();
 
       setEnv('ZERO_ROLE_DEPTH', String(MAX_ROLE_DEPTH));
@@ -370,12 +377,14 @@ describe('specialist roles converse on the same thread', () => {
       const deepNames = deep.tools.map((t) => t.name);
       expect(deepNames).toContain('list_roles');
       expect(deepNames).not.toContain('ask_role');
+      expect(deepNames).not.toContain('ask_roles');
       deep.claims._stop();
 
       setEnv('ZERO_ROLE_DEPTH', undefined);
       const cloud = buildTools({ holder: 't-cloud', ownItem: 'w-test-thread', requestCloudResource: () => null });
       const cloudNames = cloud.tools.map((t) => t.name);
       expect(cloudNames).not.toContain('ask_role');
+      expect(cloudNames).not.toContain('ask_roles');
       cloud.claims._stop();
     } finally {
       for (const [k, v] of saved) {
@@ -557,5 +566,68 @@ describe('specialist roles converse on the same thread', () => {
     );
     expect(rawOnly.helpers).toBe(2);
     expect(rawOnly.activity).toHaveLength(1);
+  });
+
+  it('fans out parallel calls of the same read-only role without colliding on --resume', async () => {
+    // Seed one prior architect session so a sequential follow-up would resume it.
+    const seed = makeFakeSpawn(() => ({
+      stdout: JSON.stringify({ type: 'result', result: 'Initial design.', session_id: 'arch-sess-1', is_error: false }),
+    }));
+    await askRole({ role: 'architect', message: 'First pass' }, { env: baseEnv, spawnProcess: seed.spawnProcess, findBin: () => '/fake/claude' });
+
+    // Launch two concurrent architect calls in the same tick and hold them until both are spawned.
+    const releaseFns: Array<() => void> = [];
+    const seenArgs: string[][] = [];
+    let maxActiveSeen = 0;
+    const parallelSpawn = (_file: string, args: string[]): ChildProcess => {
+      seenArgs.push([...args]);
+      const proc = new EventEmitter() as unknown as ChildProcess & {
+        stdout: EventEmitter;
+        stderr: EventEmitter;
+        stdin: { end: () => void };
+        kill: () => boolean;
+      };
+      proc.stdout = new EventEmitter();
+      proc.stderr = new EventEmitter();
+      proc.kill = () => true;
+      proc.stdin = {
+        end() {
+          const snap = readRoleThreadSnapshot('w-test-thread', baseEnv);
+          maxActiveSeen = Math.max(maxActiveSeen, snap.active.length);
+          releaseFns.push(() => {
+            proc.stdout.emit('data', Buffer.from(JSON.stringify({
+              type: 'result',
+              result: `Parallel reply ${seenArgs.length}`,
+              session_id: `arch-par-${seenArgs.length}`,
+              is_error: false,
+            })));
+            proc.emit('close', 0);
+          });
+          if (releaseFns.length === 2) {
+            queueMicrotask(() => {
+              for (const fn of releaseFns) fn();
+            });
+          }
+        },
+      };
+      return proc as unknown as ChildProcess;
+    };
+
+    const batch = await askRoles([
+      { role: 'architect', message: 'Review service A' },
+      { role: 'architect', message: 'Review service B' },
+    ], { env: baseEnv, spawnProcess: parallelSpawn, findBin: () => '/fake/claude' });
+
+    expect(batch.count).toBe(2);
+    expect(batch.succeeded).toBe(2);
+    expect(batch.failed).toBe(0);
+    expect(maxActiveSeen).toBe(2);
+    expect(batch.results[0].ok && batch.results[0].resumed).toBe(true);
+    expect(batch.results[1].ok && batch.results[1].resumed).toBe(false);
+    expect(seenArgs[0]).toContain('--resume');
+    expect(seenArgs[1]).not.toContain('--resume');
+
+    expect(workVerb('mcp__mercury__ask_roles')).toBe('asked');
+    expect(workSubject({ tasks: [{ role: 'explorer', message: 'a' }, { role: 'architect', message: 'b' }] })).toBe('2 specialists (explorer, architect)');
   });
 });

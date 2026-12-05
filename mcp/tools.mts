@@ -26,7 +26,7 @@ import { readTeammates, readTeamView, teamDir } from '../main/store/teammates-fi
 import { legacyRoot } from '../main/store/project.mts';
 import { listProductChats, readProductChat } from './core/chat.mts';
 import { lookAtPage } from './core/page.mts';
-import { askRole, listRoles, type AskRoleInput } from './core/roles.mts';
+import { askRole, askRoles, listRoles, type AskRoleInput } from './core/roles.mts';
 import { MAX_ROLE_DEPTH, ROLE_IDS } from '../shared/model-roles.mts';
 import { askToSignIn, keepAfterSignIn, keyNamesFor, notToBeSaved, NOT_SAVED, waitForSignIn, WAIT_MS } from './core/sign-in.mts';
 import { WORK_ITEM_STATUSES } from '../shared/work-items.mts';
@@ -696,15 +696,30 @@ export function buildTools({ holder, ownItem: givenItem, ownProduct = process.en
     if (roleDepth < MAX_ROLE_DEPTH) {
       tools.push({
         name: 'ask_role',
-        description: 'Converse with another specialist role on this same thread and shared working folder, running on that role\'s configured local subscription (Claude Code, Antigravity, Devin, or Codex). Keeps each role\'s session and shared thread notes so agents can collaborate without creating extra threads. Read-only roles (architect, explorer) never edit files; implementer edits the same task branch directly.',
+        description: 'Delegate one task to a specialist subagent (`explorer`, `architect`, `implementer`) on this same thread and shared working folder, running on that role\'s own local subscription (Claude Code, Antigravity, Devin, or Codex) to save this session\'s plan limits. Prefer `ask_role` / `ask_roles` over built-in subagents (`Agent` / `invoke_subagent`) and over running bulk exploration or multi-file edits yourself. Read-only roles (`explorer`, `architect`) never edit files; `implementer` edits the task branch directly and returns `changedFiles` and `diffStat`.',
         schema: {
-          role: z.enum(ROLE_IDS).describe('specialist role to talk to: architect, orchestrator, implementer, or explorer'),
-          message: z.string().min(1).describe('clear, self-contained request or follow-up message for this role'),
+          role: z.enum(ROLE_IDS).describe('specialist role to spawn: explorer (cheap/fast search & reading), architect (design & review), implementer (code, tests & writing), or orchestrator'),
+          message: z.string().min(1).describe('clear, self-contained request or follow-up message for this specialist subagent'),
           context: z.string().optional().describe('optional concise extra context (file paths, constraints, or decisions)'),
-          continueSession: z.boolean().optional().describe('continue this role\'s existing conversation on this thread (default true)'),
+          continueSession: z.boolean().optional().describe('continue this role\'s existing conversation on this thread when idle (default true; parallel calls of the same role start fresh automatically)'),
           timeoutSeconds: z.number().int().min(10).max(600).optional().describe('maximum wait in seconds (default 300, max 600)'),
         },
         run: async (args: AskRoleInput) => json(await askRole(args, thisRun())),
+      });
+
+      tools.push({
+        name: 'ask_roles',
+        description: 'Spawn 2 to 6 specialist subagents IN TRUE PARALLEL inside one turn on this thread and shared working folder (for example 2–4 `explorer` subagents across independent modules or repos, or `explorer` + `architect` together). Much faster than separate `ask_role` calls because all read-only specialists run concurrently; write roles (`implementer`) serialize automatically to avoid file conflicts.',
+        schema: {
+          tasks: z.array(z.object({
+            role: z.enum(ROLE_IDS).describe('specialist role: explorer, architect, implementer, or orchestrator'),
+            message: z.string().min(1).describe('clear, self-contained request for this specialist subagent'),
+            context: z.string().optional().describe('optional concise extra context'),
+            continueSession: z.boolean().optional().describe('continue prior session when idle (default true; concurrent siblings start fresh)'),
+            timeoutSeconds: z.number().int().min(10).max(600).optional().describe('maximum wait in seconds (default 300, max 600)'),
+          })).min(1).max(6).describe('parallel specialist tasks to launch together'),
+        },
+        run: async ({ tasks }: { tasks: AskRoleInput[] }) => json(await askRoles(tasks, thisRun())),
       });
     }
   }

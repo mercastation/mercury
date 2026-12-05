@@ -46,7 +46,7 @@ const MODEL_SHORT_NAMES: Readonly<Record<string, string>> = Object.freeze({
 
 function isAskRoleTool(name: string): boolean {
   const bare = name.startsWith('mcp__') ? name.slice(name.lastIndexOf('__') + 2) : name;
-  return bare === 'ask_role' || /^mcp_[a-z0-9_-]+_ask_role$/i.test(bare);
+  return bare === 'ask_role' || bare === 'ask_roles' || /^mcp_[a-z0-9_-]+_ask_roles?$/i.test(bare);
 }
 
 function roleDisplayModel(model: string | null | undefined): string {
@@ -156,7 +156,14 @@ function toolLabel(name: string, input: Record<string, unknown>): [string, unkno
   }
   if (name === 'WebSearch') return [`Searching ${clean(input.query) || 'the web'}`, input.query ?? ''];
   if (name === 'WebFetch') return ['Reading web page', input.url ?? ''];
-  if (isAskRoleTool(name)) return [roleActivityLabel(input.role, null, input.message), clean(input.message)];
+  if (isAskRoleTool(name)) {
+    if (Array.isArray(input.tasks) && input.tasks.length > 0) {
+      const count = input.tasks.length;
+      const summary = input.tasks.map((t) => clean((t as { role?: unknown })?.role)).filter(Boolean).join(', ');
+      return [`Running ${count} ${count === 1 ? 'specialist' : 'specialists'}${summary ? ` (${summary})` : ''}`, summary];
+    }
+    return [roleActivityLabel(input.role, null, input.message), clean(input.message)];
+  }
   const friendly = clean(name).split('__').pop()!.replace(/_/g, ' ');
   return [`Using ${friendly || 'tool'}`, clean(input.description ?? input.title)];
 }
@@ -251,6 +258,10 @@ export function antigravityActivity(session: ActivitySession, method: string, pa
       if (isBookkeeping(tool.word)) return false;
       if (isAskRoleTool(tool.word)) {
         const raw = u.rawInput ?? {};
+        if (Array.isArray(raw.tasks) && raw.tasks.length > 0) {
+          const count = raw.tasks.length;
+          return add(session, id, `Running ${count} ${count === 1 ? 'specialist' : 'specialists'}`, clean(u.title), 'roles');
+        }
         const roleTag = clean(raw.role) || 'role';
         return add(session, id, roleActivityLabel(raw.role, null, raw.message), clean(raw.message) || clean(u.title), roleTag);
       }
