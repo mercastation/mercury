@@ -416,10 +416,14 @@ export async function acquireWriteLock(
 
 function defaultRunGit(args: string[], cwd: string): Promise<string | null> {
   return new Promise((resolve) => {
-    nodeExecFile('git', args, { cwd, timeout: GIT_TIMEOUT_MS, windowsHide: true, maxBuffer: 512 * 1024 }, (err, stdout) => {
-      if (err) resolve(null);
-      else resolve(String(stdout ?? ''));
-    });
+    try {
+      nodeExecFile('git', args, { cwd, timeout: GIT_TIMEOUT_MS, windowsHide: true, maxBuffer: 512 * 1024 }, (err, stdout) => {
+        if (err) resolve(null);
+        else resolve(String(stdout ?? ''));
+      });
+    } catch {
+      resolve(null);
+    }
   });
 }
 
