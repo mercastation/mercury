@@ -116,6 +116,20 @@ body:has(.artifact-view, .picture-view, .file-sheet) .modal-backdrop.tc-veil { z
 }
 .tc-chip:hover, .tc-chip.open, .tc-chip:focus-visible { color: var(--text); border-color: var(--line-strong); outline: none; }
 .tc-chip svg { color: var(--text-faint); flex: none; }
+.tc-chip.tc-fusion.is-on {
+  color: var(--accent, #e07a3d);
+  border-color: color-mix(in srgb, var(--accent, #e07a3d) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent, #e07a3d) 12%, transparent);
+}
+.tc-chip.tc-fusion.is-on svg { color: var(--accent, #e07a3d); }
+.ts-fusion {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 7px; border-radius: 999px;
+  font-size: 11px; font-weight: 500; line-height: 16px;
+  color: var(--accent, #e07a3d);
+  background: color-mix(in srgb, var(--accent, #e07a3d) 13%, transparent);
+  flex: none;
+}
 .tc-chip > .agent-face { width: 14px; height: 14px; }
 .tc-chip > .agent-face .agent-eyes { width: 12px; height: 12px; }
 .tc-chip > .agent-face .auto-fork { width: 10px; height: 10px; }

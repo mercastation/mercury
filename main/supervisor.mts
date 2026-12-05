@@ -286,6 +286,7 @@ export type WorkItem = {
   model?: string;
   effort?: string;
   engine?: string;
+  fusion?: boolean;
   // The local branch this thread's folder starts from, when it was not main.
   baseBranch?: string;
   createdAt?: number;
@@ -518,6 +519,7 @@ export type WorkerSession = RunState & {
   cwd: string;
   spawnFiles: SpawnFile[];
   cloud: boolean;
+  fusion?: boolean;
 };
 
 /** A cloud run picked back up after a restart, followed in `_comingHome`. */
@@ -8508,7 +8510,7 @@ export class Supervisor {
   /** Watches live specialist role files while runs are active so the UI refreshes immediately. */
   _syncRoleWatch() {
     const going = this.runsGoing();
-    const shouldWatch = going.length > 0 && normalizeModelRoles(this.config.modelRoles).enabled;
+    const shouldWatch = going.length > 0 && (normalizeModelRoles(this.config.modelRoles).enabled || going.some((s) => !!(s as WorkerSession).fusion));
     if (!shouldWatch) {
       if (this._roleWatchTimer) {
         clearInterval(this._roleWatchTimer);
@@ -8520,7 +8522,8 @@ export class Supervisor {
     if (this._roleWatchTimer) return;
     const poll = () => {
       const activeRuns = this.runsGoing();
-      if (!activeRuns.length || !normalizeModelRoles(this.config.modelRoles).enabled) {
+      const anyFusion = normalizeModelRoles(this.config.modelRoles).enabled || activeRuns.some((s) => !!(s as WorkerSession).fusion);
+      if (!activeRuns.length || !anyFusion) {
         clearInterval(this._roleWatchTimer);
         this._roleWatchTimer = undefined;
         this._roleWatchSig = '';
@@ -11307,7 +11310,7 @@ export class Supervisor {
     const ranked = [standing, project, teammate, messages, adhd, teammate && howYourRunEnds()];
     // With the app's own rules, which every real run carries, and above them.
     if (messages) {
-      const roles = this.modelRolesBrief();
+      const roles = this.modelRolesBrief(item);
       ranked.splice(ranked.indexOf(messages), 0, ...(roles ? [this.howAThreadChangesModel(), roles] : [this.howAThreadChangesModel()]));
     }
     const system = fillName([this._connectionsBrief(item.product), projectBrowserBrief(this.config, item.product), this._whatThisRunIsOn(engine, claudeModel, engine === 'claude' ? claudeEffort : effort), ...ranked].filter(Boolean).join('\n\n'));
@@ -11465,8 +11468,14 @@ export class Supervisor {
     ].join('\n');
   }
 
-  modelRolesBrief() {
-    return rolesBrief(normalizeModelRoles(this.config.modelRoles));
+  isFusionFor(item?: { fusion?: boolean } | null): boolean {
+    if (typeof item?.fusion === 'boolean') return item.fusion;
+    return normalizeModelRoles(this.config.modelRoles).enabled;
+  }
+
+  modelRolesBrief(item?: { fusion?: boolean } | null) {
+    const cfg = normalizeModelRoles(this.config.modelRoles);
+    return rolesBrief({ ...cfg, enabled: this.isFusionFor(item) });
   }
 
   // Only a project holding the team's look hears about it (shared/team-look.mts).
@@ -12690,7 +12699,7 @@ export class Supervisor {
   _codexStoreServer(item: WorkItem, cwd: string | null = null) {
     const command = this.storeMcpCommand();
     if (!command) return null;
-    const rolesOn = normalizeModelRoles(this.config.modelRoles).enabled;
+    const rolesOn = this.isFusionFor(item);
     return this._toolServer({
       name: STORE_SERVER,
       command,
@@ -13383,7 +13392,8 @@ export class Supervisor {
     // A LOCAL RUN IS HELD BY THE RUN HOST, so a quit or a restart leaves it
     // and its helpers going (main/run-host.mts).
     const hosted = !!this.hostRuns && where !== 'cloud' && !remoteOnly && !plan.command;
-    const toolHostEnv = normalizeModelRoles(this.config.modelRoles).enabled
+    const fusionOn = this.isFusionFor(item);
+    const toolHostEnv = fusionOn
       ? { ZERO_APP_DIR: this.appDir, ZERO_CWD: cwd, ...(profile && profile !== 'default' ? { ZERO_CLAUDE_CONFIG_DIR: profile } : {}) }
       : undefined;
     if (hosted && !adopted && engineOf(engine) === 'claude') this._shareToolServers(plan, item, spawnFiles, toolHostEnv);
@@ -13405,6 +13415,7 @@ export class Supervisor {
     const session = {
       child, itemId: item.id, product: item.product, startedAt: adopted?.rec.startedAt ?? Date.now(), tail: [], profile,
       command: !!plan.command, engine,
+      fusion: fusionOn,
       hosted: child instanceof HostedRun,
       ...(adopted ? { sessionId: adopted.rec.sessionId, idRemembered: true, adopted: true, ...(adopted.rec.turnStartedAt ? { turnStartedAt: adopted.rec.turnStartedAt } : {}) } : {}),
       // Picking up a conversation an earlier run had, so a death says "not finished".

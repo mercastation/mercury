@@ -94,7 +94,7 @@ const ENTRIES: Entry[] = [
   { page: 'running', label: 'Hold heavy work when memory is short', anchor: 'at-once', words: 'ram tests builds slow memory' },
   { page: 'running', label: 'Stop programs agents leave behind', anchor: 'at-once', words: 'leftovers left running finished dev servers background jobs processes cleanup kill ram memory' },
   { page: 'running', label: 'Something felt slow', anchor: 'at-once', words: 'slow fewer agents throttle struggling' },
-  { page: 'running', label: 'Model roles', anchor: 'model-roles', words: 'roles multi agent architect orchestrator implementer explorer fable opus gemini swe devin limits tokens cost' },
+  { page: 'running', label: 'Fusion mode (Model roles)', anchor: 'model-roles', words: 'fusion roles multi agent architect orchestrator implementer explorer fable opus gemini swe devin limits tokens cost' },
   { page: 'running', label: 'Terminal sessions', anchor: 'outside', words: 'agents you started yourself terminal outside sessions inbox your own' },
   { page: 'running', label: 'Bring in new chats', anchor: 'outside', words: 'import chats conversations automatic' },
   { page: 'instructions', label: 'Instructions for every agent', words: 'rules prompt claude.md how agents write to you' },

@@ -121,6 +121,7 @@ export interface AnswerInput {
   engine?: string | null;
   model?: string | null;
   effort?: string | null;
+  fusion?: boolean;
   inReplyTo?: string;
   fromPhone?: unknown;
   voice?: unknown;
@@ -145,6 +146,7 @@ export interface ComposeInput {
   engine?: string | null;
   model?: string | null;
   effort?: string | null;
+  fusion?: boolean;
   baseBranch?: string | null;
   assignee?: string;
   due?: string;
@@ -603,7 +605,7 @@ export class Store {
   // `inReplyTo` makes the answer a reply in a thread (w-920461cbe6): the uid
   // of the message it answers, on THE SAME LINE as the words, so the reply's
   // own uid (what its reactions hang off) is the line that says where it goes.
-  answerItem(slug: string, id: string, { answer, status, priority, permissionMode, engine, model, effort, inReplyTo, fromPhone, voice, forAgent, fromNotes, typed, putAway }: AnswerInput) {
+  answerItem(slug: string, id: string, { answer, status, priority, permissionMode, engine, model, effort, fusion, inReplyTo, fromPhone, voice, forAgent, fromNotes, typed, putAway }: AnswerInput) {
     const { workItemsDisk } = this.modules;
     const dir = this.productDir(slug);
     let item: StoreItem | null = null;
@@ -626,6 +628,7 @@ export class Store {
     if (engine !== undefined) item = workItemsDisk.updateWorkItem(dir, id, { engine: engine ?? '' }, { source: 'founder' });
     if (model !== undefined) item = workItemsDisk.updateWorkItem(dir, id, { model: model ?? '' }, { source: 'founder' });
     if (effort !== undefined) item = workItemsDisk.updateWorkItem(dir, id, { effort: effort ?? '' }, { source: 'founder' });
+    if (typeof fusion === 'boolean') item = workItemsDisk.updateWorkItem(dir, id, { fusion }, { source: 'founder' });
     // Her word ends the Later she set, so a run finishing cannot bring it back.
     // Written before the answer so a reply set for later can set its own time after.
     if (answer && answer !== '(withdrawn)') {
@@ -936,7 +939,7 @@ export class Store {
     // `label` is a rename (w-ab3d51dc7d): the name every row shows. Never
     // `title`, which is the message the thread was started with and briefs
     // every run. Written on her authority, it outranks the namer's.
-    const fields = ['problem', 'progress', 'solution', 'visibility', 'visibleTo', 'priority', 'blockedBy', 'blocks', 'start', 'label', 'shippedAt'];
+    const fields = ['problem', 'progress', 'solution', 'visibility', 'visibleTo', 'priority', 'blockedBy', 'blocks', 'start', 'label', 'shippedAt', 'fusion'];
     const allowed = Object.fromEntries(Object.entries(patch ?? {}).filter(([k]) => fields.includes(k)));
     if ('label' in allowed) {
       allowed.label = String(allowed.label ?? '').replace(/\s+/g, ' ').trim();
@@ -946,7 +949,7 @@ export class Store {
     return this.modules.workItemsDisk.updateWorkItem(this.productDir(slug), id, allowed, { source: 'founder' });
   }
 
-  composeItem(slug: string, { id = null, title, body, kind = 'directive', priority = 0, labels, runAt, start, engine, model, effort, baseBranch, assignee, due, people, visibility, visibleTo, blockedBy, fromPhone, voice, forAgent, ask, fromALink = false }: ComposeInput) {
+  composeItem(slug: string, { id = null, title, body, kind = 'directive', priority = 0, labels, runAt, start, engine, model, effort, fusion, baseBranch, assignee, due, people, visibility, visibleTo, blockedBy, fromPhone, voice, forAgent, ask, fromALink = false }: ComposeInput) {
     const { workItemsDisk } = this.modules;
     const dir = this.productDir(slug);
     // The 'founder' label is the human-in-the-loop marker: only items the
@@ -988,6 +991,7 @@ export class Store {
       // on the model, so that judgement is the spawn's (`Supervisor#spawnPlan`,
       // `codexEffortRefusal`) and not this line's.
       ...(isEffortWord(effort) ? { effort } : {}),
+      ...(typeof fusion === 'boolean' ? { fusion } : {}),
       // AND WHICH CODING AGENT, on the same authority and for the same reason.
       // This was dropped here too, for as long as the field has existed:
       // `zero:compose` took an `engine` argument and this signature never named

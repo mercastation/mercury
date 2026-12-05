@@ -92,6 +92,7 @@ import { agentKey, agentRowId } from '../shared/agents.mts';
 import { chatFromSession, rowForSession } from '../shared/bring-in.mts';
 import { machineryPath, storeRootEnv } from './store/home.mts';
 import { readRoleThreadSnapshot } from '../mcp/core/roles.mts';
+import { normalizeModelRoles } from '../shared/model-roles.mts';
 import { EVENT_NAMES } from '../shared/analytics-events.mts';
 import { appFinder } from './everything-found.mts';
 import { openedOf } from '../shared/opened-lately.mts';
@@ -793,6 +794,7 @@ export function registerIpc<W extends IpcWindow>({ store, supervisor, config, wi
       // team cloud, which is the single-person app.
       team: team ? teamForWindow(team.state(), alpha.multiplayer) : null,
       alpha,
+      fusionDefault: normalizeModelRoles(config.modelRoles).enabled,
       // TEAMMATES: who they are, what each is on, and the one team chat.
       teammates: alpha.teammates ? (() => { try { return store.teammatesView(items, now); } catch (err) { return { list: [], chat: [], runs: [], error: (err as Error).message }; } })() : null,
       agents: liveAgents(),
@@ -1023,7 +1025,7 @@ export function registerIpc<W extends IpcWindow>({ store, supervisor, config, wi
   // answered at once (supervisor.sendNow).
   ipcMain.handle('zero:send-now', (_e, { product, id }: { product: string; id: string }) => supervisor.sendNow(product, id));
 
-  ipcMain.handle('zero:answer', async (_e, { product, id, answer, status, priority, permissionMode, engine, model, effort, now, inReplyTo, fromPhone, closeUnshipped, runAt, putAway, reopenAs, reopen }: AnswerInput & { product: string; id: string; now?: unknown; inReplyTo?: unknown; closeUnshipped?: boolean; runAt?: number; putAway?: unknown; reopenAs?: WasBeforeClose; reopen?: boolean }) => {
+  ipcMain.handle('zero:answer', async (_e, { product, id, answer, status, priority, permissionMode, engine, model, effort, fusion, now, inReplyTo, fromPhone, closeUnshipped, runAt, putAway, reopenAs, reopen }: AnswerInput & { product: string; id: string; now?: unknown; inReplyTo?: unknown; closeUnshipped?: boolean; runAt?: number; putAway?: unknown; reopenAs?: WasBeforeClose; reopen?: boolean }) => {
     if (isAgentRow(id)) return { ok: false };
     if (reopenAs && status === 'open' && !answer) {
       const out = store.reopenAsItWas(product, id, reopenAs);
@@ -1110,6 +1112,7 @@ export function registerIpc<W extends IpcWindow>({ store, supervisor, config, wi
       ? replyWithWaitingNotes({ store, product, id, answer, me: teamMe(), nameOf: noteBy, people: teamPeople() })
       : null;
     const moves = engine !== undefined || model !== undefined || effort !== undefined ? { engine, model, effort } : undefined;
+    if (typeof fusion === 'boolean' && product && id) store.threadEdit(product, id, { fusion });
     const out = await submitReply(supervisor,{product,id,answer:withNotes?.answer ?? answer,status,permissionMode,now:!!now,later,moves},()=>{
       const said = withNotes
         ? store.answerItem(product, id, { answer: withNotes.answer, fromNotes: withNotes.fromNotes, typed: answer as string, status, priority, permissionMode, engine, model, effort, inReplyTo: thread, fromPhone })
@@ -1520,7 +1523,7 @@ export function registerIpc<W extends IpcWindow>({ store, supervisor, config, wi
     }
   });
 
-  ipcMain.handle('zero:compose', async (_e, { product, title, body, kind, priority, runAt, start, labels, engine, model, effort, baseBranch, assignee, due, visibility, visibleTo, fromPhone, onMac, meeting, label }: ComposeInput & { product: string; onMac?: unknown; meeting?: unknown; label?: unknown }) => {
+  ipcMain.handle('zero:compose', async (_e, { product, title, body, kind, priority, runAt, start, labels, engine, model, effort, fusion, baseBranch, assignee, due, visibility, visibleTo, fromPhone, onMac, meeting, label }: ComposeInput & { product: string; onMac?: unknown; meeting?: unknown; label?: unknown }) => {
     // A recording from the phone: the words come first and the thread after them.
     if (meeting) {
       if (!meetings) throw new Error('This computer cannot transcribe recordings.');
@@ -1546,6 +1549,7 @@ export function registerIpc<W extends IpcWindow>({ store, supervisor, config, wi
       // engine's real list (`Supervisor#spawnPlan` for Claude Code,
       // `codexEffortRefusal` for Codex).
       title, body, kind, priority, runAt, start, labels, effort,
+      ...(typeof fusion === 'boolean' ? { fusion } : {}),
       // WHO DOES IT, when it is a person (the team version): the teammate it
       // goes to and the day it is due, and the two of you as the conversation,
       // so a reply can hand it back. An agent's row carries none of these.
