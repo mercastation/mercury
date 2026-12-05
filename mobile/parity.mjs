@@ -182,7 +182,7 @@ export const PARITY = {
   'settings:running/Hold heavy work when memory is short': { phone: SET, find: 'label="Hold heavy work when memory is short"' },
   'settings:running/Stop programs agents leave behind': { phone: SET, find: 'label="Stop programs agents leave behind"' },
   'settings:running/Something felt slow': { phone: SET, find: 'label="Something felt slow"' },
-  'settings:running/Model roles': { desktopOnly: 'specialist roles run local CLIs on the computer' },
+  'settings:running/Fusion mode (Model roles)': { desktopOnly: 'specialist roles run local CLIs on the computer' },
   'settings:running/Terminal sessions': { phone: SET, find: '<Group label="Terminal sessions">' },
   'settings:running/Bring in new chats': { phone: SET, find: 'label="Bring in new chats"' },
   'settings:instructions/Instructions for every agent': { missing: 'instruction text is kept out of the cloud on purpose; putting it on the phone is a privacy decision' },
