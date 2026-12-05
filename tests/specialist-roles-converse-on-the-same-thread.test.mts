@@ -1,7 +1,7 @@
 // Specialist roles (architect, orchestrator, implementer, explorer) let one
 // thread converse across Claude Code, Antigravity, Devin, and Codex using each
-// provider's own subscription inside the same working folder. Measured live on
-// this Mac against `claude -p --output-format json`, `agy --output-format json -p=...`,
+// provider's own subscription inside the same working folder. Verified against
+// `claude -p --output-format json`, `agy --output-format json -p=...`,
 // and `devin --process-model in-process --model swe-2-1-low -p`.
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -34,6 +34,8 @@ import {
   type SpawnSpecOptions,
 } from '../mcp/core/roles.mts';
 import { REQUEST_CHANNELS } from '../shared/bridge-map.mts';
+import { fullSubject, isBookkeeping, workSubject, workVerb } from '../shared/work-lines.mts';
+import { antigravityActivity, claudeActivity, mergeRoleActivity, roleActivityLabel, type ActivitySession } from '../main/agent-activity.mts';
 import { searchSettings } from '../renderer/src/settings-search.ts';
 import { storeRootEnv } from '../main/store/home.mts';
 
@@ -103,7 +105,7 @@ describe('specialist roles converse on the same thread', () => {
       modelRoles: { ...defaultModelRoles(), enabled: true },
       antigravityMode: 'full-access',
       sessionArgs: ['--permission-mode', 'bypassPermissions'],
-      projectAccounts: { mercastation: '/custom/claude-profile' },
+      projectAccounts: { 'demo-app': '/custom/claude-profile' },
     }, null, 2));
     baseEnv = {
       PATH: process.env.PATH,
@@ -112,7 +114,7 @@ describe('specialist roles converse on the same thread', () => {
       ZERO_APP_DIR: tmpDir,
       ZERO_CWD: workDir,
       ZERO_ITEM: 'w-test-thread',
-      ZERO_PRODUCT: 'mercastation',
+      ZERO_PRODUCT: 'demo-app',
       ANTHROPIC_API_KEY: 'sk-ant-should-be-scrubbed',
       OPENAI_API_KEY: 'sk-openai-should-be-scrubbed',
       GEMINI_API_KEY: 'gm-should-be-scrubbed',
@@ -159,9 +161,9 @@ describe('specialist roles converse on the same thread', () => {
   it('scrubs every provider API key and routes Claude to the project subscription folder', () => {
     const cfg = {
       modelRoles: { ...defaultModelRoles(), enabled: true },
-      projectAccounts: { mercastation: '/custom/claude-profile' },
+      projectAccounts: { 'demo-app': '/custom/claude-profile' },
     };
-    const env = roleWorkerEnv('claude', cfg, baseEnv, { role: 'architect', depth: 1, product: 'mercastation' });
+    const env = roleWorkerEnv('claude', cfg, baseEnv, { role: 'architect', depth: 1, product: 'demo-app' });
     expect(env.ANTHROPIC_API_KEY).toBeUndefined();
     expect(env.OPENAI_API_KEY).toBeUndefined();
     expect(env.GEMINI_API_KEY).toBeUndefined();
@@ -483,5 +485,77 @@ describe('specialist roles converse on the same thread', () => {
     const reclaimed = await acquireWriteLock(lockFile, { pid: process.pid, role: 'implementer', itemId: 'w-test-thread', ts: Date.now() }, { waitMs: 50 });
     reclaimed();
     expect(fs.existsSync(lockFile)).toBe(false);
+  });
+
+  it('plugs specialist role calls into Mercury native live activity, subagent count, and work lines', () => {
+    // Bookkeeping hides list_roles while ask_role formats cleanly in transcripts.
+    expect(isBookkeeping('mcp__mercury__list_roles')).toBe(true);
+    expect(isBookkeeping('list_roles')).toBe(true);
+    expect(isBookkeeping('mcp__mercury__ask_role')).toBe(false);
+    expect(workVerb('mcp__mercury__ask_role')).toBe('asked');
+    expect(workVerb('mcp_mercury_ask_role')).toBe('asked');
+    expect(workSubject({ role: 'explorer', message: 'Find auth middleware' })).toBe('Explorer · Find auth middleware');
+    expect(fullSubject({ role: 'architect', message: 'Design cache invalidation\n' })).toBe('architect: Design cache invalidation');
+
+    // Claude and Antigravity live streams recognize ask_role and tag it as a specialist subagent.
+    const claudeSess: ActivitySession = {};
+    const changedClaude = claudeActivity(claudeSess, JSON.stringify({
+      type: 'assistant',
+      message: {
+        content: [
+          { type: 'tool_use', id: 'tu-1', name: 'mcp__mercury__ask_role', input: { role: 'explorer', message: 'Locate all IPC handlers' } },
+          { type: 'tool_use', id: 'tu-2', name: 'mcp__mercury__list_roles', input: {} },
+        ],
+      },
+    }));
+    expect(changedClaude).toBe(true);
+    expect(claudeSess.activeTools?.size).toBe(1);
+    const claudeTool = claudeSess.activeTools?.get('tu-1');
+    expect(claudeTool?.label).toBe('Explorer · Locate all IPC handlers');
+    expect(claudeTool?.role).toBe('explorer');
+
+    const agySess: ActivitySession = {};
+    const changedAgy = antigravityActivity(agySess, 'session/update', {
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'ag-1',
+        status: 'in_progress',
+        name: 'mcp_mercury_ask_role',
+        title: 'Ask role',
+        rawInput: { role: 'implementer', message: 'Write unit tests' },
+      },
+    });
+    expect(changedAgy).toBe(true);
+    expect(agySess.activeTools?.get('ag-1')?.label).toBe('Implementer · Write unit tests');
+    expect(agySess.activeTools?.get('ag-1')?.role).toBe('implementer');
+
+    // Merging `.active.json` replaces raw ask_role entries with model-enriched lines and drives `helpers`.
+    expect(roleActivityLabel('explorer', 'swe-2-1', 'Scan routes')).toBe('Explorer (SWE-2.1) · Scan routes');
+    const merged = mergeRoleActivity(
+      [
+        { id: 'read-1', label: 'Reading main/supervisor.mts', detail: '', startedAt: 100 },
+        { id: 'tu-1', label: 'Explorer · Locate all IPC handlers', detail: '', startedAt: 150, role: 'explorer' },
+      ],
+      [
+        { id: 'call-1', pid: process.pid, fromRole: 'orchestrator', toRole: 'explorer', engine: 'devin', model: 'swe-2-1', message: 'Locate all IPC handlers', startedAt: 160 },
+        { id: 'call-2', pid: process.pid, fromRole: 'orchestrator', toRole: 'architect', engine: 'claude', model: 'fable', message: 'Review trade-offs', startedAt: 170 },
+      ],
+      0,
+    );
+    expect(merged.helpers).toBe(2);
+    expect(merged.activity.map((a) => a.label)).toEqual([
+      'Reading main/supervisor.mts',
+      'Explorer (SWE-2.1) · Locate all IPC handlers',
+      'Architect (Fable) · Review trade-offs',
+    ]);
+
+    // Even before `.active.json` is written, a raw ask_role tool counts as 1 active subagent.
+    const rawOnly = mergeRoleActivity(
+      [{ id: 'tu-1', label: 'Explorer · Scan routes', detail: '', startedAt: 150, role: 'explorer' }],
+      [],
+      1,
+    );
+    expect(rawOnly.helpers).toBe(2);
+    expect(rawOnly.activity).toHaveLength(1);
   });
 });

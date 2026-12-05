@@ -5,8 +5,9 @@ import { commandWork, isBookkeeping, PLAIN_PATTERN, shortPath } from '../shared/
 import type { BackgroundTask } from './claude-input.mts';
 import { TURN_DONE, toolWordOf, STORE_SERVERS } from './antigravity.mts';
 import type { AcpFrame } from './antigravity.mts';
+import { isRoleId, ROLE_SPECS, type ActiveRoleCall } from '../shared/model-roles.mts';
 
-export interface ActiveTool { id: string; label: string; detail: string; startedAt: number; background?: boolean }
+export interface ActiveTool { id: string; label: string; detail: string; startedAt: number; background?: boolean; role?: string }
 export interface ActivitySession { activeTools?: Map<string, ActiveTool> }
 
 interface ContentPart { type?: string; name?: string; id?: string; input?: Record<string, unknown>; tool_use_id?: string }
@@ -29,11 +30,82 @@ interface CodexItem {
 }
 
 const clean: (value: unknown) => string = value => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
-function add(session: ActivitySession, id: string | undefined, label: string, detail: unknown) {
+
+const MODEL_SHORT_NAMES: Readonly<Record<string, string>> = Object.freeze({
+  fable: 'Fable',
+  opus: 'Opus',
+  sonnet: 'Sonnet',
+  haiku: 'Haiku',
+  'gemini-4-neon': 'Gemini 4 Neon',
+  'gemini-4-carbon': 'Gemini 4 Carbon',
+  'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
+  'swe-2-1': 'SWE-2.1',
+  'swe-2-flash': 'SWE-2 Flash',
+  'swe-2': 'SWE-2',
+});
+
+function isAskRoleTool(name: string): boolean {
+  const bare = name.startsWith('mcp__') ? name.slice(name.lastIndexOf('__') + 2) : name;
+  return bare === 'ask_role' || /^mcp_[a-z0-9_-]+_ask_role$/i.test(bare);
+}
+
+function roleDisplayModel(model: string | null | undefined): string {
+  const raw = clean(model);
+  if (!raw) return '';
+  return MODEL_SHORT_NAMES[raw.toLowerCase()] ?? raw;
+}
+
+export function roleActivityLabel(role: unknown, model: string | null | undefined, message: unknown): string {
+  const roleWord = clean(role).toLowerCase();
+  const name = isRoleId(roleWord) ? ROLE_SPECS[roleWord].label : (roleWord ? roleWord[0].toUpperCase() + roleWord.slice(1) : 'Specialist');
+  const mod = roleDisplayModel(model);
+  const head = mod ? `${name} (${mod})` : name;
+  const msg = clean(message);
+  if (!msg) return `Asking ${head}`;
+  const cut = msg.length > 72 ? `${msg.slice(0, 71).replace(/\s+\S*$/, '')}…` : msg;
+  return `${head} · ${cut}`;
+}
+
+/** Merges live specialist role calls into a session's native activity and subagent count. */
+export function mergeRoleActivity(
+  activity: readonly ActiveTool[],
+  activeRoles: readonly ActiveRoleCall[],
+  existingHelpers = 0,
+): { activity: ActiveTool[]; helpers: number | undefined } {
+  const rawRoleTools = activity.filter((a) => !!a.role);
+  if (!activeRoles.length && !rawRoleTools.length) {
+    return { activity: [...activity], helpers: existingHelpers || undefined };
+  }
+  const roleEntries: ActiveTool[] = activeRoles.map((call) => ({
+    id: `role:${call.id}`,
+    label: roleActivityLabel(call.toRole, call.model, call.message),
+    detail: call.message,
+    startedAt: call.startedAt,
+    role: call.toRole,
+  }));
+  // Replace raw `ask_role` tool entries once `.active.json` has the richer live entry with model.
+  const kept = activeRoles.length > 0
+    ? activity.filter((a) => !a.role)
+    : [...activity];
+  const merged = [...kept, ...roleEntries].sort((a, b) => a.startedAt - b.startedAt);
+  const roleCount = Math.max(activeRoles.length, rawRoleTools.length);
+  return {
+    activity: merged,
+    helpers: (existingHelpers + roleCount) || undefined,
+  };
+}
+
+function add(session: ActivitySession, id: string | undefined, label: string, detail: unknown, role?: string) {
   if (!id || !label) return false;
   const pending = session.activeTools ??= new Map();
   if (pending.has(id)) return false;
-  pending.set(id, { id, label: label.length > 240 ? `${label.slice(0, 237)}…` : label, detail: String(detail ?? ''), startedAt: Date.now() });
+  pending.set(id, {
+    id,
+    label: label.length > 240 ? `${label.slice(0, 237)}…` : label,
+    detail: String(detail ?? ''),
+    startedAt: Date.now(),
+    ...(role ? { role } : {}),
+  });
   return true;
 }
 function finish(session: ActivitySession, id: string | undefined) { return session.activeTools?.delete(id!) ?? false; }
@@ -84,6 +156,7 @@ function toolLabel(name: string, input: Record<string, unknown>): [string, unkno
   }
   if (name === 'WebSearch') return [`Searching ${clean(input.query) || 'the web'}`, input.query ?? ''];
   if (name === 'WebFetch') return ['Reading web page', input.url ?? ''];
+  if (isAskRoleTool(name)) return [roleActivityLabel(input.role, null, input.message), clean(input.message)];
   const friendly = clean(name).split('__').pop()!.replace(/_/g, ' ');
   return [`Using ${friendly || 'tool'}`, clean(input.description ?? input.title)];
 }
@@ -99,8 +172,10 @@ export function claudeActivity(session: ActivitySession, line: string) {
         // The store's own records never become the word on the row: taking the
         // item is not what the session is doing (w-0bd0d8b2ef).
         if (isBookkeeping(part.name)) continue;
-        const [label, detail] = toolLabel(part.name!, part.input ?? {});
-        changed = add(session, part.id, label, detail) || changed;
+        const input = part.input ?? {};
+        const [label, detail] = toolLabel(part.name!, input);
+        const roleTag = isAskRoleTool(part.name!) ? (clean(input.role) || 'role') : undefined;
+        changed = add(session, part.id, label, detail, roleTag) || changed;
       }
       if (obj.type === 'user' && part.type === 'tool_result') changed = finish(session, part.tool_use_id) || changed;
     }
@@ -138,8 +213,12 @@ export function codexActivity(session: ActivitySession, method: string, params: 
       return add(session, item.id, commandLabel(clean(item.command)), item.command);
     }
     case 'fileChange': return add(session, item.id, 'Editing files', (Array.isArray(item.changes) ? item.changes : []).map(c => c?.path ?? '').join('\n'));
-    case 'mcpToolCall': return isBookkeeping(clean(item.tool)) ? false
-      : add(session, item.id, `Using ${clean(item.tool).replace(/_/g, ' ') || 'tool'}`, `${item.server ?? ''} · ${item.tool ?? ''}`);
+    case 'mcpToolCall': {
+      const tool = clean(item.tool);
+      if (isBookkeeping(tool)) return false;
+      if (isAskRoleTool(tool)) return add(session, item.id, 'Asking specialist role', `${item.server ?? ''} · ${tool}`, 'role');
+      return add(session, item.id, `Using ${tool.replace(/_/g, ' ') || 'tool'}`, `${item.server ?? ''} · ${tool}`);
+    }
     case 'webSearch': return add(session, item.id, 'Searching the web', item.query ?? '');
     default: return false;
   }
@@ -170,6 +249,11 @@ export function antigravityActivity(session: ActivitySession, method: string, pa
     case 'WebFetch': return add(session, id, 'Reading web page', tool.detail);
     default: {
       if (isBookkeeping(tool.word)) return false;
+      if (isAskRoleTool(tool.word)) {
+        const raw = u.rawInput ?? {};
+        const roleTag = clean(raw.role) || 'role';
+        return add(session, id, roleActivityLabel(raw.role, null, raw.message), clean(raw.message) || clean(u.title), roleTag);
+      }
       const friendly = tool.word.split('__').pop()!.replace(/_/g, ' ');
       return add(session, id, `Using ${friendly || 'tool'}`, clean(u.title));
     }

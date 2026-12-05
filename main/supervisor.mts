@@ -1,4 +1,5 @@
-import { currentActivity } from './agent-activity.mts';
+import { currentActivity, mergeRoleActivity } from './agent-activity.mts';
+import { readActiveRoleCalls, roleActivePath, roleThreadPath } from '../mcp/core/roles.mts';
 import type { UsageLimit } from '../shared/usage.mts';
 import { workerGitBrief, withWorkerGitBrief } from './worker-git.mts';
 import { handedCommitsNote } from './handed-commits.mts';
@@ -9719,35 +9720,47 @@ export class Supervisor {
       outOfUsage,
       cannotStart,
       whyNotCloud,
-      running: this.runsGoing().map((s) => ({
-        itemId: s.itemId,
-        product: s.product,
-        startedAt: s.startedAt,
-        ...('turnStartedAt' in s && s.turnStartedAt ? { turnStartedAt: s.turnStartedAt } : {}),
-        ...(heldForMemory.has(s.itemId) ? { memoryHeldMs: heldForMemory.get(s.itemId) } : {}),
-        // WHICH CODING AGENT REALLY STARTED THIS ONE. `engineFacts` below is the
-        // answer for the NEXT spawn on a row; this is the one that happened, so
-        // the byline says what is in front of her rather than what would be next
-        // if she changed the row while it ran. `engineOf` because a session
-        // record written before the second engine existed carries nothing, and
-        // every one of those was Claude Code.
-        engine: engineOf(s.engine),
-        // WHERE IT IS RUNNING. Absent for a run on this Mac, so every thread
-        // that is not in the cloud reads exactly as it did before.
-        ...(s.cloud ? { where: 'cloud' } : {}),
-        tail: s.tail.slice(-40),
-        activity: currentActivity(s),
-        // THE BLOCK OF PROSE BEING TYPED THIS SECOND, and the moment it
-        // started, so the thread can put it in time order with everything
-        // already in it. Empty on a session that is between sentences,
-        // which is most seconds of most runs.
-        saying: s.saying ?? '',
-        sayingAt: s.sayingAt ?? 0,
-        // Absent, not zero, when no helper is out. The line only changes its
-        // words when there is something to say, so a run with no helpers
-        // reads exactly as it read before this existed.
-        helpers: s.helperIds?.size || undefined,
-      })),
+      running: (() => {
+        const roleEnv = {
+          ...process.env,
+          ...(this.config.storeRoot ? storeRootEnv(this.config.storeRoot) : {}),
+          ...(this.config.accountId ? { STORE_ACCOUNT_ID: this.config.accountId } : {}),
+        };
+        return this.runsGoing().map((s) => {
+          let activeRoles: ReturnType<typeof readActiveRoleCalls> = [];
+          try { activeRoles = readActiveRoleCalls(roleActivePath(roleThreadPath(s.itemId, roleEnv))); } catch { /* ignore */ }
+          const merged = mergeRoleActivity(currentActivity(s), activeRoles, s.helperIds?.size ?? 0);
+          return {
+            itemId: s.itemId,
+            product: s.product,
+            startedAt: s.startedAt,
+            ...('turnStartedAt' in s && s.turnStartedAt ? { turnStartedAt: s.turnStartedAt } : {}),
+            ...(heldForMemory.has(s.itemId) ? { memoryHeldMs: heldForMemory.get(s.itemId) } : {}),
+            // WHICH CODING AGENT REALLY STARTED THIS ONE. `engineFacts` below is the
+            // answer for the NEXT spawn on a row; this is the one that happened, so
+            // the byline says what is in front of her rather than what would be next
+            // if she changed the row while it ran. `engineOf` because a session
+            // record written before the second engine existed carries nothing, and
+            // every one of those was Claude Code.
+            engine: engineOf(s.engine),
+            // WHERE IT IS RUNNING. Absent for a run on this Mac, so every thread
+            // that is not in the cloud reads exactly as it did before.
+            ...(s.cloud ? { where: 'cloud' } : {}),
+            tail: s.tail.slice(-40),
+            activity: merged.activity,
+            // THE BLOCK OF PROSE BEING TYPED THIS SECOND, and the moment it
+            // started, so the thread can put it in time order with everything
+            // already in it. Empty on a session that is between sentences,
+            // which is most seconds of most runs.
+            saying: s.saying ?? '',
+            sayingAt: s.sayingAt ?? 0,
+            // Absent, not zero, when no helper is out. The line only changes its
+            // words when there is something to say, so a run with no helpers
+            // reads exactly as it read before this existed.
+            helpers: merged.helpers,
+          };
+        });
+      })(),
       stalled,
       queued,
       starting,
@@ -12629,6 +12642,7 @@ export class Supervisor {
   _codexStoreServer(item: WorkItem, cwd: string | null = null) {
     const command = this.storeMcpCommand();
     if (!command) return null;
+    const rolesOn = normalizeModelRoles(this.config.modelRoles).enabled;
     return this._toolServer({
       name: STORE_SERVER,
       command,
@@ -12636,8 +12650,7 @@ export class Supervisor {
         STORE_ACCOUNT_ID: this.config.accountId,
         ...storeRootEnv(this.config.storeRoot),
         ...teamPersonEnv(),
-        ZERO_APP_DIR: this.appDir,
-        ...(cwd ? { ZERO_CWD: cwd } : {}),
+        ...(rolesOn ? { ZERO_APP_DIR: this.appDir, ...(cwd ? { ZERO_CWD: cwd } : {}) } : {}),
         ZERO_PRODUCT: item.product,
         ZERO_ITEM: item.id,
       },
@@ -15578,13 +15591,14 @@ export class Supervisor {
       },
     };
     if (storeCmd) {
+      const rolesOn = normalizeModelRoles(this.config.modelRoles).enabled;
       servers[STORE_SERVER] = {
         command: storeCmd,
         env: {
           STORE_ACCOUNT_ID: this.config.accountId,
           ...storeRootEnv(this.config.storeRoot),
           ...teamPersonEnv(),
-          ZERO_APP_DIR: this.appDir,
+          ...(rolesOn ? { ZERO_APP_DIR: this.appDir } : {}),
         },
       };
     }

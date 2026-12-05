@@ -523,6 +523,7 @@ export function ItemThread({ askAbout = false, onOpenFileMark, item, engine, eng
       <>
         {queueHead}
         <QueueAnswer text={clean(newest.text)} md={md} name={pageTitle(item)} by={signer ? { t: signer, at: newest.at } : null} person={helper ? { p: helper, at: newest.at } : null} />
+        <RoleTimeline itemId={item.id} running={!!session} updatedAt={item.updatedAt} />
         <TeammateOffer item={item} />
         {byApp && outcome && <p className="one-app-note">{clean(outcome.text)}</p>}
         {afterList}

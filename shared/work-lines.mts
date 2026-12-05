@@ -49,6 +49,7 @@ export function workVerb(name: string | null | undefined): string {
   if (!n) return 'did something';
   if (VERBS[n]) return VERBS[n];
   const mcp = n.startsWith('mcp__') ? n.slice(n.lastIndexOf('__') + 2) : n;
+  if (mcp === 'ask_role' || /^mcp_[a-z0-9_-]+_ask_role$/i.test(mcp)) return 'asked';
   return mcp.replace(/_+/g, ' ').trim().toLowerCase() || 'did something';
 }
 
@@ -160,7 +161,7 @@ export function plainCommand(raw: unknown): string {
 const BOOKKEEPING = new Set([
   'claim_work_item', 'release_work_item', 'update_work_item',
   'list_work_items', 'list_documents', 'list_products', 'list_skills',
-  'list_chats', 'get_product',
+  'list_chats', 'get_product', 'list_roles',
 ]);
 
 // A Claude transcript writes `mcp__<server>__<tool>`, with the server named
@@ -501,6 +502,11 @@ export function workSubject(input: ToolInput | null | undefined, cwd: Where = ''
   }
   const path = i.file_path ?? i.path ?? i.notebook_path;
   if (path != null && String(path).trim()) return shortPath(path, cwd, home);
+  if (typeof i.role === 'string' && i.role.trim() && typeof i.message === 'string' && i.message.trim()) {
+    const role = i.role.trim();
+    const label = role[0].toUpperCase() + role.slice(1);
+    return `${label} · ${i.message.replace(/\s+/g, ' ').trim()}`;
+  }
   const raw = i.pattern ?? i.query ?? i.to ?? i.url ?? i.prompt ?? '';
   return String(raw).replace(/\s+/g, ' ').trim();
 }
@@ -508,6 +514,9 @@ export function workSubject(input: ToolInput | null | undefined, cwd: Where = ''
 // The whole string, shown above the output when a line is opened.
 export function fullSubject(input: ToolInput | null | undefined): string {
   const i = input ?? {};
+  if (typeof i.role === 'string' && i.role.trim() && typeof i.message === 'string' && i.message.trim()) {
+    return `${i.role.trim()}: ${i.message.replace(/\s+$/, '')}`;
+  }
   const raw = i.command ?? i.file_path ?? i.path ?? i.notebook_path
     ?? i.pattern ?? i.query ?? i.to ?? i.url ?? i.prompt ?? '';
   return String(raw).replace(/\s+$/, '');
