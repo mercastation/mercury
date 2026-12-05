@@ -142,7 +142,7 @@ describe('specialist roles converse on the same thread', () => {
     const brief = rolesBrief(on);
     expect(brief).toContain('ask_role');
     expect(brief).toContain('ask_roles');
-    expect(brief).toContain('Whichever model started this thread is the **Orchestrator**');
+    expect(brief).toContain('Whichever model started this thread is strictly the **Orchestrator**');
     expect(brief).toContain('2–4 `explorer` tasks in parallel');
     expect(brief).toContain('Prefer `ask_role` / `ask_roles` over built-in subagents');
     expect(brief).toContain('Claude Code / fable');
@@ -629,5 +629,52 @@ describe('specialist roles converse on the same thread', () => {
 
     expect(workVerb('mcp__mercury__ask_roles')).toBe('asked');
     expect(workSubject({ tasks: [{ role: 'explorer', message: 'a' }, { role: 'architect', message: 'b' }] })).toBe('2 specialists (explorer, architect)');
+
+    // Batch ask_roles immediately reports the full task count as active subagents even before `.active.json` is written.
+    const batchSess: ActivitySession = {};
+    claudeActivity(batchSess, JSON.stringify({
+      type: 'assistant',
+      message: {
+        content: [{
+          type: 'tool_use',
+          id: 'tu-batch',
+          name: 'mcp__mercury__ask_roles',
+          input: {
+            tasks: [
+              { role: 'explorer', message: 'a' },
+              { role: 'explorer', message: 'b' },
+              { role: 'architect', message: 'c' },
+            ],
+          },
+        }],
+      },
+    }));
+    const batchMerged = mergeRoleActivity([...(batchSess.activeTools?.values() ?? [])], [], 0);
+    expect(batchMerged.helpers).toBe(3);
+    expect(batchMerged.activity[0]?.label).toContain('Running 3 specialists');
+  });
+
+  it('propagates per-session ZERO_CWD and ZERO_APP_DIR through the shared tool host', async () => {
+    const { shareToolServers } = await import('../main/tool-host.mts');
+    const hostDir = path.join(tmpDir, 'tool-host');
+    fs.mkdirSync(path.join(hostDir, 'passes'), { recursive: true });
+    fs.writeFileSync(path.join(hostDir, 'host.json'), JSON.stringify({ port: 45123, pid: process.pid }));
+    const cfgFile = path.join(tmpDir, 'mcp.json');
+    fs.writeFileSync(cfgFile, JSON.stringify({
+      mcpServers: {
+        mercury: { command: '/bin/store', env: { STORE_ACCOUNT_ID: 'acc-1', MERCURY_HOME: storeDir } },
+      },
+    }));
+    const pass = shareToolServers(cfgFile, {
+      dir: hostDir,
+      item: 'w-host-1',
+      product: 'demo-app',
+      storeServer: 'mercury',
+      extraEnv: { ZERO_APP_DIR: tmpDir, ZERO_CWD: workDir },
+    });
+    expect(pass).toBeTruthy();
+    const passData = JSON.parse(fs.readFileSync(pass!, 'utf8')) as { env: Record<string, string> };
+    expect(passData.env.ZERO_APP_DIR).toBe(tmpDir);
+    expect(passData.env.ZERO_CWD).toBe(workDir);
   });
 });

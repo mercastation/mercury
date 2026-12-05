@@ -123,6 +123,7 @@ export interface BuildToolsOptions {
   holder?: string;
   ownItem?: string | null;
   ownProduct?: string | null;
+  env?: NodeJS.ProcessEnv;
   requestCloudResource?: ((ask: CloudResourceAsk) => unknown) | null;
   requestCloudKey?: ((ask: CloudKeyAsk) => unknown) | null;
   /** Saves a token a cloud run's login made, so every later cloud run has it. */
@@ -141,12 +142,16 @@ const guard = (fn: StoreTool['run']) => async (args: object | undefined): Promis
 
 // `ownItem` is the row this server's session was started for, if any, and
 // `ownProduct` its project.
-export function buildTools({ holder, ownItem: givenItem, ownProduct = process.env.ZERO_PRODUCT || null, requestCloudResource = null, requestCloudKey = null, keepCloudKey = null }: BuildToolsOptions = {}) {
-  const ownItem = givenItem === undefined ? process.env.ZERO_ITEM || null : givenItem;
+export function buildTools({ holder, ownItem: givenItem, ownProduct = process.env.ZERO_PRODUCT || null, env: sessionEnv, requestCloudResource = null, requestCloudKey = null, keepCloudKey = null }: BuildToolsOptions = {}) {
+  const ownItem = givenItem === undefined ? (sessionEnv?.ZERO_ITEM ?? process.env.ZERO_ITEM) || null : givenItem;
   const account = resolveAccount();
-  // Cloud runs share one process, whose own ZERO_ITEM belongs to no run or to
-  // another, so a tool that asks which thread it is on is told this session's.
-  const env = () => (givenItem === undefined ? process.env : { ...process.env, ZERO_ITEM: givenItem ?? '', ZERO_PRODUCT: ownProduct ?? '' });
+  // Cloud runs and the shared local tool host serve many sessions from one
+  // process, so each session's own ZERO_ITEM / ZERO_PRODUCT / ZERO_CWD rides here.
+  const env = (): NodeJS.ProcessEnv => ({
+    ...process.env,
+    ...(sessionEnv ?? {}),
+    ...(givenItem !== undefined ? { ZERO_ITEM: givenItem ?? '', ZERO_PRODUCT: ownProduct ?? '' } : {}),
+  });
   const thisRun = () => ({ env: env() });
   const claims = createClaimRegistry({ holder: holder ?? `mcp-${process.pid}` });
   const accountId = String(process.env.STORE_ACCOUNT_ID ?? '').trim() || account.accountId;

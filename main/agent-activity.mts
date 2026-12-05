@@ -7,7 +7,7 @@ import { TURN_DONE, toolWordOf, STORE_SERVERS } from './antigravity.mts';
 import type { AcpFrame } from './antigravity.mts';
 import { isRoleId, ROLE_SPECS, type ActiveRoleCall } from '../shared/model-roles.mts';
 
-export interface ActiveTool { id: string; label: string; detail: string; startedAt: number; background?: boolean; role?: string }
+export interface ActiveTool { id: string; label: string; detail: string; startedAt: number; background?: boolean; role?: string; roleCount?: number }
 export interface ActivitySession { activeTools?: Map<string, ActiveTool> }
 
 interface ContentPart { type?: string; name?: string; id?: string; input?: Record<string, unknown>; tool_use_id?: string }
@@ -88,14 +88,15 @@ export function mergeRoleActivity(
     ? activity.filter((a) => !a.role)
     : [...activity];
   const merged = [...kept, ...roleEntries].sort((a, b) => a.startedAt - b.startedAt);
-  const roleCount = Math.max(activeRoles.length, rawRoleTools.length);
+  const rawRoleCount = rawRoleTools.reduce((sum, a) => sum + (a.roleCount ?? 1), 0);
+  const roleCount = Math.max(activeRoles.length, rawRoleCount);
   return {
     activity: merged,
     helpers: (existingHelpers + roleCount) || undefined,
   };
 }
 
-function add(session: ActivitySession, id: string | undefined, label: string, detail: unknown, role?: string) {
+function add(session: ActivitySession, id: string | undefined, label: string, detail: unknown, role?: string, roleCount?: number) {
   if (!id || !label) return false;
   const pending = session.activeTools ??= new Map();
   if (pending.has(id)) return false;
@@ -105,6 +106,7 @@ function add(session: ActivitySession, id: string | undefined, label: string, de
     detail: String(detail ?? ''),
     startedAt: Date.now(),
     ...(role ? { role } : {}),
+    ...(roleCount && roleCount > 1 ? { roleCount } : {}),
   });
   return true;
 }
@@ -181,8 +183,10 @@ export function claudeActivity(session: ActivitySession, line: string) {
         if (isBookkeeping(part.name)) continue;
         const input = part.input ?? {};
         const [label, detail] = toolLabel(part.name!, input);
-        const roleTag = isAskRoleTool(part.name!) ? (clean(input.role) || 'role') : undefined;
-        changed = add(session, part.id, label, detail, roleTag) || changed;
+        const askRole = isAskRoleTool(part.name!);
+        const roleTag = askRole ? (Array.isArray(input.tasks) ? 'roles' : (clean(input.role) || 'role')) : undefined;
+        const roleCount = askRole && Array.isArray(input.tasks) && input.tasks.length > 0 ? input.tasks.length : undefined;
+        changed = add(session, part.id, label, detail, roleTag, roleCount) || changed;
       }
       if (obj.type === 'user' && part.type === 'tool_result') changed = finish(session, part.tool_use_id) || changed;
     }
@@ -260,7 +264,7 @@ export function antigravityActivity(session: ActivitySession, method: string, pa
         const raw = u.rawInput ?? {};
         if (Array.isArray(raw.tasks) && raw.tasks.length > 0) {
           const count = raw.tasks.length;
-          return add(session, id, `Running ${count} ${count === 1 ? 'specialist' : 'specialists'}`, clean(u.title), 'roles');
+          return add(session, id, `Running ${count} ${count === 1 ? 'specialist' : 'specialists'}`, clean(u.title), 'roles', count);
         }
         const roleTag = clean(raw.role) || 'role';
         return add(session, id, roleActivityLabel(raw.role, null, raw.message), clean(raw.message) || clean(u.title), roleTag);

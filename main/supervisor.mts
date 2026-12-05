@@ -1518,6 +1518,8 @@ export class Supervisor {
 
   declare _memoryLog: MemoryLog | undefined;
   declare _memoryLogTimer: NodeJS.Timeout | undefined;
+  declare _roleWatchTimer: NodeJS.Timeout | undefined;
+  declare _roleWatchSig: string | undefined;
   declare _memoryGate: MemoryGateServer | null | undefined;
   declare _memReading: MemReading | null | undefined;
   declare _memReadingSince: number | null | undefined;
@@ -2385,6 +2387,8 @@ export class Supervisor {
   stop() {
     clearInterval(this._timer ?? undefined);
     clearInterval(this._memoryLogTimer);
+    clearInterval(this._roleWatchTimer);
+    this._roleWatchTimer = undefined;
     this.mainTests?.stop();
     this.securityScan?.stop();
     // The shared `codex app-server` goes with them. An orphaned one keeps every
@@ -8493,12 +8497,55 @@ export class Supervisor {
   }
 
   /** A local Claude Code run reaches the shared tool host instead of starting a store server of its own. */
-  _shareToolServers(plan: Pick<SpawnPlan, 'args'>, item: WorkItem, spawnFiles: SpawnFile[]) {
+  _shareToolServers(plan: Pick<SpawnPlan, 'args'>, item: WorkItem, spawnFiles: SpawnFile[], extraEnv?: Record<string, string>) {
     const at = plan.args.indexOf('--mcp-config');
     const dir = at >= 0 ? this._toolHost() : null;
     if (!dir) return;
-    const pass = shareToolServers(plan.args[at + 1], { dir, item: item.id, product: item.product, storeServer: STORE_SERVER });
+    const pass = shareToolServers(plan.args[at + 1], { dir, item: item.id, product: item.product, storeServer: STORE_SERVER, ...(extraEnv ? { extraEnv } : {}) });
     if (pass) spawnFiles.push(pass);
+  }
+
+  /** Watches live specialist role files while runs are active so the UI refreshes immediately. */
+  _syncRoleWatch() {
+    const going = this.runsGoing();
+    const shouldWatch = going.length > 0 && normalizeModelRoles(this.config.modelRoles).enabled;
+    if (!shouldWatch) {
+      if (this._roleWatchTimer) {
+        clearInterval(this._roleWatchTimer);
+        this._roleWatchTimer = undefined;
+      }
+      this._roleWatchSig = '';
+      return;
+    }
+    if (this._roleWatchTimer) return;
+    const poll = () => {
+      const activeRuns = this.runsGoing();
+      if (!activeRuns.length || !normalizeModelRoles(this.config.modelRoles).enabled) {
+        clearInterval(this._roleWatchTimer);
+        this._roleWatchTimer = undefined;
+        this._roleWatchSig = '';
+        return;
+      }
+      const roleEnv = {
+        ...process.env,
+        ...(this.config.storeRoot ? storeRootEnv(this.config.storeRoot) : {}),
+        ...(this.config.accountId ? { STORE_ACCOUNT_ID: this.config.accountId } : {}),
+      };
+      const parts: string[] = [];
+      for (const s of activeRuns) {
+        try {
+          const calls = readActiveRoleCalls(roleActivePath(roleThreadPath(s.itemId, roleEnv)));
+          if (calls.length) parts.push(`${s.itemId}:${calls.map((c) => `${c.id}:${c.toRole}:${c.model}`).join(',')}`);
+        } catch { /* ignore */ }
+      }
+      const sig = parts.sort().join('|');
+      if (sig !== (this._roleWatchSig ?? '')) {
+        this._roleWatchSig = sig;
+        this.onChange?.();
+      }
+    };
+    this._roleWatchTimer = setInterval(poll, 1200);
+    this._roleWatchTimer.unref?.();
   }
 
   // A LOCAL RUN THE RUN HOST HOLDS IS LET GO, NOT STOPPED, on a quit or a
@@ -9721,6 +9768,7 @@ export class Supervisor {
       cannotStart,
       whyNotCloud,
       running: (() => {
+        this._syncRoleWatch();
         const roleEnv = {
           ...process.env,
           ...(this.config.storeRoot ? storeRootEnv(this.config.storeRoot) : {}),
@@ -13335,7 +13383,11 @@ export class Supervisor {
     // A LOCAL RUN IS HELD BY THE RUN HOST, so a quit or a restart leaves it
     // and its helpers going (main/run-host.mts).
     const hosted = !!this.hostRuns && where !== 'cloud' && !remoteOnly && !plan.command;
-    if (hosted && !adopted && engineOf(engine) === 'claude') this._shareToolServers(plan, item, spawnFiles);
+    const toolHostEnv = normalizeModelRoles(this.config.modelRoles).enabled
+      ? { ZERO_APP_DIR: this.appDir, ZERO_CWD: cwd, ...(profile && profile !== 'default' ? { ZERO_CLAUDE_CONFIG_DIR: profile } : {}) }
+      : undefined;
+    if (hosted && !adopted && engineOf(engine) === 'claude') this._shareToolServers(plan, item, spawnFiles, toolHostEnv);
+    this._syncRoleWatch();
     const child: WorkerChild = adopted?.child ?? harness.spawn(this, plan, { cwd, item, profile, env, cloud: where === 'cloud', host: hosted ? this._runHost() : null }) as WorkerChild;
     // Cast so the test does not narrow `child` and leave it `WorkerChild | HostedRun`, whose overloads cannot be called.
     if ((child as WorkerChild) instanceof HostedRun && !adopted) child.once('exit', (code) => { if (code === HOST_LOST && !Number.isInteger(child.pid)) this._runHostBroken = Date.now(); });

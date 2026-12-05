@@ -86,7 +86,7 @@ export function readToolHost(dir: string): { port: number; pid: number } | null 
  * and writes the run's pass. Returns the pass's path, which the run must
  * delete when it ends, or null when the config was left as it was.
  */
-export function shareToolServers(configFile: string, { dir, item, product, storeServer }: { dir: string; item?: string | null; product?: string | null; storeServer?: string | null }): string | null {
+export function shareToolServers(configFile: string, { dir, item, product, storeServer, extraEnv }: { dir: string; item?: string | null; product?: string | null; storeServer?: string | null; extraEnv?: Record<string, string> }): string | null {
   const host = readToolHost(dir);
   if (!host || !storeServer) return null;
   let config;
@@ -95,8 +95,9 @@ export function shareToolServers(configFile: string, { dir, item, product, store
   if (!store?.command) return null;
   const token = crypto.randomBytes(32).toString('hex');
   const pass = path.join(dir, 'passes', token);
+  const env = extraEnv ? { ...(store.env ?? {}), ...extraEnv } : (store.env ?? {});
   try {
-    fs.writeFileSync(pass, JSON.stringify({ item: item ?? null, product: product ?? null, env: store.env ?? {} }), { mode: 0o600, flag: 'wx' });
+    fs.writeFileSync(pass, JSON.stringify({ item: item ?? null, product: product ?? null, env }), { mode: 0o600, flag: 'wx' });
   } catch { return null; }
   config.mcpServers[storeServer] = { type: 'http', url: `http://127.0.0.1:${host.port}/store`, headers: { Authorization: `Bearer ${token}` } };
   try { fs.writeFileSync(configFile, JSON.stringify(config)); } catch {
@@ -135,9 +136,16 @@ export function serveTools({ dir, appPid, servers, idleMs = 10 * 60_000, orphanM
 
   const open = (kind: Kind, token: string, pass: Pass): Session => {
     // One store and one account for every run on this Mac, read from the
-    // environment as each server of its own read it.
+    // environment as each server of its own read it. Per-run vars (such as
+    // ZERO_CWD / ZERO_CLAUDE_CONFIG_DIR) stay scoped to this session's env.
+    const PER_RUN_ENV = new Set(['ZERO_CWD', 'ZERO_CLAUDE_CONFIG_DIR', 'ZERO_ITEM', 'ZERO_PRODUCT']);
     const passEnv: Record<string, string> = {};
-    for (const [k, v] of Object.entries(pass.env ?? {})) { if (typeof v === 'string') { process.env[k] = v; passEnv[k] = v; } }
+    for (const [k, v] of Object.entries(pass.env ?? {})) {
+      if (typeof v === 'string') {
+        passEnv[k] = v;
+        if (!PER_RUN_ENV.has(k)) process.env[k] = v;
+      }
+    }
     const input = new PassThrough();
     const output = new PassThrough();
     const s: Session = { id: crypto.randomUUID(), kind, token, input, output, waiting: new Map(), handle: null, closed: false, buf: '' };
@@ -267,7 +275,7 @@ async function main() {
   if (readToolHost(dir)) process.exit(TOOL_HOST_ALREADY_THERE);
   const servers: Servers = {
     // Only when asked: the packaged app does not carry the store server.
-    store: async ({ input, output, holder, ownItem, ownProduct }) => (await import('../mcp/stdio.mts')).serveStore({ input, output, holder, ownItem, ownProduct }),
+    store: async ({ input, output, holder, ownItem, ownProduct, env }) => (await import('../mcp/stdio.mts')).serveStore({ input, output, holder, ownItem, ownProduct, env }),
   };
   const host: ReturnType<typeof serveTools> = serveTools({
     dir,

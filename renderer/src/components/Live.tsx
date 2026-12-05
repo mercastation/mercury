@@ -96,8 +96,9 @@ export function Live({ item, facts, onTryAgain }: { item: WorkItem; facts: LiveF
       : null;
 
   const activity = facts.session?.activity ?? [];
+  const helpers = facts.session?.helpers ?? 0;
   const current = activity[activity.length - 1];
-  const word = working ? heldStepWord(current, facts.session?.memoryHeldMs) : shortWord(live.state, facts.session?.helpers ?? 0);
+  const word = working ? heldStepWord(current, facts.session?.memoryHeldMs) : shortWord(live.state, helpers);
   const place = working ? livePlace(facts) : null;
   const finished = previousActivity(history, activity);
   // The newest few, oldest at the top and what is running now at the foot, the
@@ -120,6 +121,7 @@ export function Live({ item, facts, onTryAgain }: { item: WorkItem; facts: LiveF
           <button type="button" className="live-disclosure" onKeyDown={keepActivityKeyLocal} aria-expanded={expanded}
             aria-controls={detailId} onClick={() => setExpandedAt(was => (was === null ? Date.now() : null))}>
             <span className="live-word is-shimmering">{word}</span>
+            {helpers > 0 && <span className="live-span">{helpers === 1 ? '1 subagent' : `${helpers} subagents`}</span>}
             {activity.length > 1 && <span className="live-span">+{activity.length - 1}</span>}
             {span && <span className="live-span">{span}</span>}
             {place && <span className={`live-span live-place${place.why ? ' has-card' : ''}`}>{place.word}
