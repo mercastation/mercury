@@ -33,7 +33,7 @@ describe('the Antigravity account’s tile', () => {
     const a = acts();
     const [tile, ...rest] = antigravityTiles({ signedIn: true, email: 'me@example.test' }, cloudWith(), a);
     expect(rest).toEqual([]);
-    expect(tile).toMatchObject({ name: 'me@example.test', inUse: true, places: ['here'], about: [], meters: false });
+    expect(tile).toMatchObject({ name: 'me@example.test', inUse: true, places: ['here'], about: [], meters: true });
     expect(tile.cloudAct?.word).toBe('Add to cloud');
     tile.cloudAct!.onUse();
     expect(a.onCloudSignIn).toHaveBeenCalledWith(null, 'me@example.test');
@@ -62,9 +62,20 @@ describe('the Antigravity account’s tile', () => {
     const a = acts();
     expect(antigravityTiles({ signedIn: true, email: 'me@example.test' }, null, a)[0]).toMatchObject({ places: [], cloudAct: null });
     const [out] = antigravityTiles({ signedIn: false }, cloudWith(), a);
-    expect(out).toMatchObject({ name: 'Google account', about: ['Not signed in'], inUse: false, places: [], cloudAct: null });
+    expect(out).toMatchObject({ name: 'Google account', about: ['Not signed in'], inUse: false, places: [], cloudAct: null, meters: false });
     out.use!.onUse();
     expect(a.onSignIn).toHaveBeenCalled();
+  });
+
+  it('carries the local reading’s limits and error on this computer’s tile, and leaves cloud-only tiles without meters', () => {
+    const limits = [{ span: 'session' as const, qualifier: null, name: 'This session, Gemini', percent: 57, resetsText: null, resetsOn: null, resetsAt: 1_900_000_000_000, zone: null }];
+    const [local, other] = antigravityTiles(
+      { signedIn: true, email: 'me@example.test' },
+      cloudWith([login('g1', 'me@example.test'), login('g2', 'work@example.test')]),
+      { ...acts(), reading: { profile: 'default', limits, at: 1_800_000_000_000, error: 'check agy' } },
+    );
+    expect(local).toMatchObject({ meters: true, limits, checkedAt: 1_800_000_000_000, usageError: 'check agy' });
+    expect(other).toMatchObject({ name: 'work@example.test', meters: false });
   });
 });
 

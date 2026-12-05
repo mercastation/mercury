@@ -357,6 +357,34 @@ function fixtureCodexAccountUsage(): AccountUsageReading[] {
   ];
 }
 
+function fixtureAntigravityAccountUsage(): AccountUsageReading[] {
+  const now = Date.now();
+  return [{
+    profile: 'default',
+    at: now - 60_000,
+    limits: [
+      { span: 'session', qualifier: null, name: 'This session, Gemini', percent: 57, resetsText: null, resetsOn: null, resetsAt: now + 2 * 3_600_000, zone: null },
+      { span: 'week', qualifier: null, name: 'This week, Gemini', percent: 27, resetsText: null, resetsOn: null, resetsAt: now + 5 * 86_400_000, zone: null },
+      { span: 'session', qualifier: 'Claude', name: 'This session, Claude and GPT', percent: 0, resetsText: null, resetsOn: null, resetsAt: null, zone: null },
+      { span: 'week', qualifier: 'Claude', name: 'This week, Claude and GPT', percent: 0, resetsText: null, resetsOn: null, resetsAt: null, zone: null },
+    ],
+  }];
+}
+
+function fixtureDevinAccountUsage(): AccountUsageReading[] {
+  const now = Date.now();
+  return [{
+    profile: 'default',
+    at: now - 60_000,
+    plan: 'Pro',
+    account: 'Demo User',
+    limits: [
+      { span: 'window' as UsageLimit['span'], qualifier: null, name: 'Today', percent: 2, resetsText: null, resetsOn: null, resetsAt: now + 8 * 3_600_000, zone: null },
+      { span: 'week', qualifier: null, name: 'This week', percent: 1, resetsText: null, resetsOn: null, resetsAt: now + 5 * 86_400_000, zone: null },
+    ],
+  }];
+}
+
 /** A preview has no browser: pressing Sign in shows the window as open until Done is pressed. */
 const fixtureBrowsers = new Map<string, ProjectBrowser['state']>();
 function fixtureBrowserState(p: { product: string; action?: 'sign-in' | 'done' }): ProjectBrowser['state'] {
@@ -736,7 +764,7 @@ export const api = {
     try { await window.zero?.looking?.({ product: at?.product ?? null, id: at?.id ?? null }); } catch { /* the card simply stays where it was */ }
   },
 
-  async refreshUsage(engine: 'claude' | 'codex' = 'claude', { ask = false }: { ask?: boolean } = {}): Promise<{ ok: boolean; reading?: Usage; error?: string }> {
+  async refreshUsage(engine: 'claude' | 'codex' | 'antigravity' | 'devin' = 'claude', { ask = false }: { ask?: boolean } = {}): Promise<{ ok: boolean; reading?: Usage; error?: string }> {
     if (useFixtures) {
       if (params.get('account') === 'unreadable') return { ok: false, error: USAGE_UNREADABLE };
       if (codexMonth && engine === 'codex') return { ok: true, reading: { engine, limits: codexMonth, profile: 'default', at: Date.now() } };
@@ -748,9 +776,14 @@ export const api = {
     catch { return { ok: false, error: USAGE_UNREADABLE }; }
   },
 
-  /** Every Claude or Codex login's own usage, for Settings. Empty from a main process that predates it. */
-  async accountUsage(p: { refresh?: boolean; engine?: 'claude' | 'codex' } = {}): Promise<AccountUsageReading[]> {
-    if (useFixtures) return p.engine === 'codex' ? fixtureCodexAccountUsage() : fixtureAccountUsage();
+  /** Every login's own usage for the chosen engine, for Settings. Empty from a main process that predates it. */
+  async accountUsage(p: { refresh?: boolean; engine?: 'claude' | 'codex' | 'antigravity' | 'devin' } = {}): Promise<AccountUsageReading[]> {
+    if (useFixtures) {
+      if (p.engine === 'codex') return fixtureCodexAccountUsage();
+      if (p.engine === 'antigravity') return fixtureAntigravityAccountUsage();
+      if (p.engine === 'devin') return fixtureDevinAccountUsage();
+      return fixtureAccountUsage();
+    }
     if (!window.zero?.accountUsage) return [];
     try { return (await window.zero.accountUsage(p)).readings ?? []; } catch { return []; }
   },

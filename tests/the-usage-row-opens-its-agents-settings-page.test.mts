@@ -20,9 +20,9 @@ describe('the sidebar usage row, pressed', () => {
   it('is handed a way into Settings', () => {
     expect(call).toMatch(/onOpen=\{openAgentSettings\}/);
   });
-  it('opens the Codex page for Codex and the Claude Code page for anything else', () => {
+  it('opens each agent’s own page for Codex, Antigravity and Devin, and Claude Code for anything else', () => {
     const open = app.match(/const openAgentSettings = \(engine: string\) => \{([^\n]*)\};/)[1];
-    expect(open).toContain("setSettingsPane(engine === 'codex' ? 'codex' : 'claude')");
+    expect(open).toContain("setSettingsPane(engine === 'codex' || engine === 'antigravity' || engine === 'devin' ? engine : 'claude')");
     expect(open).toContain('setSettingsOpen(true)');
     expect(open).toContain('setSettingsVisit((n) => n + 1)');
     expect(open).toContain('setFocused(null)');

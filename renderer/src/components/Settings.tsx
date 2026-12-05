@@ -418,6 +418,19 @@ export function newerReading(a: Usage | null, b: Usage | null): Usage | null {
   return (b.at ?? 0) > (a.at ?? 0) ? b : a;
 }
 
+export function newerPlanReading(
+  page: AccountUsageReading | null,
+  snap: Usage | null | undefined,
+): AccountUsageReading | null {
+  if (page?.signedOut) return page;
+  if (!snap) return page;
+  if (!page) return { profile: 'default', limits: snap.limits, at: snap.at };
+  if (snap.at > (page.at ?? 0)) {
+    return { ...page, limits: snap.limits, at: snap.at, error: null };
+  }
+  return page;
+}
+
 export function usageCheckedAt(at: number | null | undefined, now: number): string {
   if (at == null || !Number.isFinite(at)) return '';
   const minutes = Math.max(0, Math.floor((now - at) / 60_000));
@@ -583,12 +596,14 @@ export function cloudPlaceAccounts(cloud: CloudStatus, engine: 'claude' | 'codex
  * Antigravity's tiles, drawn as Claude Code's are. agy holds one sign-in on a
  * Mac; its cloud login is the one with the same email, or the first while the
  * Mac does not know whose it is (supervisor `_cloudAccountOfThisMac`). Any
- * other cloud login is a tile of its own. agy reports no usage, so no meters
- * are promised.
+ * other cloud login is a tile of its own; only this computer's tile has usage
+ * meters (cloud agy logins are not read).
  */
-export function antigravityTiles(here: { signedIn: boolean | null; email?: string | null }, cloud: CloudStatus | null, { onSignIn, onCloudSignIn }: {
+export function antigravityTiles(here: { signedIn: boolean | null; email?: string | null }, cloud: CloudStatus | null, { onSignIn, onCloudSignIn, reading = null, refreshing = false }: {
   onSignIn: () => void;
   onCloudSignIn?: (key: string | null, email: string | null) => void;
+  reading?: AccountUsageReading | null;
+  refreshing?: boolean;
 }): PlaceAccount[] {
   const all = cloud?.setUp ? countedAccounts(cloud.accounts ?? []).filter((a) => a.engine === 'antigravity') : [];
   const email = here.email?.toLowerCase() ?? null;
@@ -596,14 +611,19 @@ export function antigravityTiles(here: { signedIn: boolean | null; email?: strin
   const broken = (a: { state?: string }) => a.state === 'broken';
   const signIn = (word: string, key: string | null, who: string | null) => (onCloudSignIn ? { word, onUse: () => onCloudSignIn(key, who) } : null);
   const name = here.email ?? mine?.name ?? 'Google account';
+  const signedIn = here.signedIn === true;
   const tile: PlaceAccount = {
     key: 'antigravity-here', name,
     about: here.signedIn === false ? ['Not signed in'] : here.signedIn == null ? ['Not checked yet'] : [],
-    inUse: here.signedIn === true,
+    inUse: signedIn,
     use: here.signedIn ? null : { word: 'Sign in', onUse: onSignIn },
     places: cloud?.setUp && here.signedIn ? ['here', ...(mine && !broken(mine) ? ['cloud' as const] : [])] : [],
     cloudAct: !cloud?.setUp || !here.signedIn ? null : mine && broken(mine) ? signIn('Sign in to cloud again', mine.key, name) : !mine ? signIn('Add to cloud', null, here.email ?? null) : null,
-    meters: false,
+    limits: signedIn ? (reading?.limits ?? null) : null,
+    checkedAt: signedIn ? (reading?.at ?? null) : null,
+    usageError: signedIn ? (reading?.error ?? null) : null,
+    meters: signedIn,
+    ...(signedIn && !reading?.limits?.length && refreshing ? { none: 'Reading its usage…' } : {}),
   };
   const others: PlaceAccount[] = all.filter((a) => a !== mine).map((a) => ({
     key: a.key, name: accountLabel(a, all), about: [],
@@ -612,6 +632,35 @@ export function antigravityTiles(here: { signedIn: boolean | null; email?: strin
     meters: false,
   }));
   return [tile, ...others];
+}
+
+/** Devin's single tile on this computer; no sign-in button because its login command is unknown. */
+export function devinTile(reading: AccountUsageReading | null | undefined, { refreshing = false }: { refreshing?: boolean } = {}): PlaceAccount {
+  if (reading?.signedOut) {
+    return {
+      key: 'devin-here',
+      name: reading.account?.trim() || 'Devin',
+      plan: null,
+      about: ['Not signed in'],
+      inUse: false,
+      limits: null,
+      checkedAt: null,
+      usageError: null,
+      meters: false,
+    };
+  }
+  return {
+    key: 'devin-here',
+    name: reading?.account?.trim() || 'Devin',
+    plan: reading?.plan ?? null,
+    about: [],
+    inUse: !!reading?.limits?.length,
+    limits: reading?.limits ?? null,
+    checkedAt: reading?.at ?? null,
+    usageError: reading?.error ?? null,
+    meters: true,
+    ...(refreshing && !reading?.limits?.length ? { none: 'Reading its usage…' } : {}),
+  };
 }
 
 /**
@@ -1845,6 +1894,7 @@ function NavIcon({ id }: { id: SettingsPageId }) {
     claude: <><rect x="3.5" y="5" width="17" height="14" rx="2" /><path d="m7.5 10 2.5 2-2.5 2M12.5 14.5h4" /></>,
     codex: <><path d="m9 8-4 4 4 4M15 8l4 4-4 4" /></>,
     antigravity: <><path d="m7 12.5 5-5 5 5" /><path d="M6.5 18.5h11" /></>,
+    devin: <><path d="M12 4.5 19.5 12 12 19.5 4.5 12z" /><circle cx="12" cy="12" r="2" /></>,
     running: <><circle cx="12" cy="12" r="8" /><path d="M10.5 9.2v5.6l4.5-2.8z" /></>,
     cloud: <path d="M4 18V9M9.5 18V5M15 18v-6M20.5 18v-9" />,
     instructions: <path d="M6.5 3.5h7.5l4 4V20.5h-11.5zM14 3.5V8h4M9.5 12h5M9.5 16h5" />,
@@ -2012,7 +2062,27 @@ export function Settings({ look, onSetLook, onSkyTheme, tune, onSetTune, onReset
   const [codexReading, setCodexReading] = useState<Usage | null>(null);
   const [codexReadings, setCodexReadings] = useState<AccountUsageReading[]>([]);
   const [codexRefreshing, setCodexRefreshing] = useState(false);
+  const [agyReading, setAgyReading] = useState<AccountUsageReading | null>(null);
   const [agyChecking, setAgyChecking] = useState(false);
+  const readAgyUsage = useCallback(async (refresh = false) => {
+    setAgyChecking(true);
+    try {
+      const readings = await api.accountUsage({ engine: 'antigravity', refresh });
+      setAgyReading(readings[0] ?? null);
+    } finally { setAgyChecking(false); }
+  }, []);
+  useEffect(() => { if (pane !== 'antigravity') return; void readAgyUsage(); }, [pane, readAgyUsage]);
+
+  const [devinReading, setDevinReading] = useState<AccountUsageReading | null>(null);
+  const [devinRefreshing, setDevinRefreshing] = useState(false);
+  const readDevinUsage = useCallback(async (refresh = false) => {
+    setDevinRefreshing(true);
+    try {
+      const readings = await api.accountUsage({ engine: 'devin', refresh });
+      setDevinReading(readings[0] ?? null);
+    } finally { setDevinRefreshing(false); }
+  }, []);
+  useEffect(() => { if (pane !== 'devin') return; void readDevinUsage(); }, [pane, readDevinUsage]);
   // Only the button asks Codex (and so OpenAI); opening the page reads what
   // this computer has. The accounts are read after, so they carry the answer.
   const refreshCodex = useCallback(async (ask = false) => {
@@ -2146,7 +2216,7 @@ export function Settings({ look, onSetLook, onSkyTheme, tune, onSetTune, onReset
     ? { computer: (model as unknown as { computer: SettingsRow }).computer, commands: (model as unknown as { settingCommands?: PhoneRows['commands'] }).settingCommands ?? [] }
     : null;
   const computerPages = webSettingsPages(webComputer?.computer ?? null);
-  const pages = pagesOn({ team: !!teamPane, cloud: !!cloudPlans, rooms: !!roomsPane }).filter((p) => (!onCloudPhone() || WEB_PAGES.has(p.id) || computerPages.has(p.id)) && !(p.id === 'shortcuts' && phoneSized()))
+  const pages = pagesOn({ team: !!teamPane, cloud: !!cloudPlans, rooms: !!roomsPane, devin: !!w?.roleEnginesAvailable?.devin }).filter((p) => (!onCloudPhone() || WEB_PAGES.has(p.id) || computerPages.has(p.id)) && !(p.id === 'shortcuts' && phoneSized()))
     .map((p) => (onCloudPhone() && p.id === 'phone' ? { ...p, label: 'Account' } : p));
   const hits = useMemo(
     () => searchSettings(query, { pages: pages.map((p) => p.id), projects }),
@@ -2406,6 +2476,8 @@ export function Settings({ look, onSetLook, onSkyTheme, tune, onSetTune, onReset
       setAgyChecking(true);
       try {
         await api.antigravityRefresh();
+        const readings = await api.accountUsage({ engine: 'antigravity', refresh: true });
+        setAgyReading(readings[0] ?? null);
         await load();
       } finally {
         setAgyChecking(false);
@@ -2419,10 +2491,16 @@ export function Settings({ look, onSetLook, onSkyTheme, tune, onSetTune, onReset
     const cloudHere = cloud?.setUp && (cloud.accounts ?? []).some((x) => x.engine === 'antigravity') ? cloud : null;
     const cloudLogins = cloudHere ? countedAccounts(cloudHere.accounts ?? []).filter((x) => x.engine === 'antigravity') : [];
     const cloudInUse = cloudHere ? cloudAccountInUse(cloudHere.accounts ?? [], 'antigravity') : null;
+    const snapAgy = usageReadings.find((r) => r.engine === 'antigravity');
+    const reading = newerPlanReading(agyReading, snapAgy);
     const tiles = antigravityTiles(a, cloud, {
       onSignIn: () => void signIn(),
       onCloudSignIn: onCloudSignIn ? (key, email) => onCloudSignIn(key, email, 'antigravity') : undefined,
+      reading,
+      refreshing: agyChecking,
     });
+    const lastRead = Math.max(0, ...tiles.map((t) => t.checkedAt ?? 0));
+    const checked = lastRead ? usageCheckedAt(lastRead, now) : '';
     const mode = a.mode ?? ANTIGRAVITY_DEFAULT_MODE;
     const cloudMode = a.cloudMode ?? 'same';
     return (
@@ -2435,6 +2513,7 @@ export function Settings({ look, onSetLook, onSkyTheme, tune, onSetTune, onReset
               name="Signed in"
               action={(
                 <span className="acct-place-act">
+                  {!agyChecking && checked && <span className="acct-checked">{checked}</span>}
                   <button type="button" className="set-ghost" disabled={agyChecking} onClick={() => void recheck()}>{agyChecking ? 'Refreshing…' : 'Refresh'}</button>
                 </span>
               )}
@@ -2495,6 +2574,29 @@ export function Settings({ look, onSetLook, onSkyTheme, tune, onSetTune, onReset
             </Group>
           </>
         )}
+      </Page>
+    );
+  };
+
+  const devinPage = () => {
+    const snapDevin = usageReadings.find((r) => r.engine === 'devin');
+    const reading = newerPlanReading(devinReading, snapDevin);
+    const tile = devinTile(reading, { refreshing: devinRefreshing });
+    const checked = tile.checkedAt ? usageCheckedAt(tile.checkedAt, now) : '';
+    return (
+      <Page title="Devin">
+        <Place
+          id="usage"
+          name="Signed in"
+          action={(
+            <span className="acct-place-act">
+              {!devinRefreshing && checked && <span className="acct-checked">{checked}</span>}
+              <button type="button" className="set-ghost" disabled={devinRefreshing} onClick={() => void readDevinUsage(true)}>{devinRefreshing ? 'Refreshing…' : 'Refresh'}</button>
+            </span>
+          )}
+          accounts={[tile]}
+          now={now}
+        />
       </Page>
     );
   };
@@ -2708,6 +2810,7 @@ export function Settings({ look, onSetLook, onSkyTheme, tune, onSetTune, onReset
         {model && w && pane === 'claude' && enginePage('claude')}
         {model && w && pane === 'codex' && w.codex && enginePage('codex')}
         {model && w && pane === 'antigravity' && antigravityPage()}
+        {model && w && pane === 'devin' && devinPage()}
 
         {/* RUNNING: how many agents work at once, what holds them back when the
             Mac is short of memory, and which of your own reach the inbox. */}

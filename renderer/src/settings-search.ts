@@ -12,7 +12,7 @@
 
 export type SettingsPageId =
   | 'general' | 'appearance' | 'shortcuts' | 'phone' | 'rooms'
-  | 'claude' | 'codex' | 'antigravity' | 'running' | 'cloud' | 'instructions'
+  | 'claude' | 'codex' | 'antigravity' | 'devin' | 'running' | 'cloud' | 'instructions'
   | 'projects' | 'files' | 'team';
 
 /** The menu, in the order it is drawn, under the headings it is drawn
@@ -25,6 +25,7 @@ export const SETTINGS_PAGES: Array<{ id: SettingsPageId; label: string; group: '
   { id: 'claude', label: 'Claude Code', group: 'Agents' },
   { id: 'codex', label: 'Codex', group: 'Agents' },
   { id: 'antigravity', label: 'Antigravity', group: 'Agents' },
+  { id: 'devin', label: 'Devin', group: 'Agents' },
   { id: 'running', label: 'Running', group: 'Agents' },
   { id: 'instructions', label: 'Instructions', group: 'Agents' },
   { id: 'projects', label: 'Projects', group: 'Workspace' },
@@ -35,9 +36,9 @@ export const SETTINGS_PAGES: Array<{ id: SettingsPageId; label: string; group: '
   { id: 'cloud', label: 'Plan and Billing', group: 'Billing' },
 ];
 
-/** The pages this app draws: Team with a team cloud, Plan and Billing where the cloud is offered, Rooms when they are on. */
-export function pagesOn({ team, cloud, rooms }: { team: boolean; cloud: boolean; rooms: boolean }) {
-  return SETTINGS_PAGES.filter((p) => (p.id !== 'team' || team) && (p.id !== 'cloud' || cloud) && (p.id !== 'rooms' || rooms));
+/** The pages this app draws: Team with a team cloud, Plan and Billing where the cloud is offered, Rooms when they are on, Devin when its CLI is installed. */
+export function pagesOn({ team, cloud, rooms, devin = false }: { team: boolean; cloud: boolean; rooms: boolean; devin?: boolean }) {
+  return SETTINGS_PAGES.filter((p) => (p.id !== 'team' || team) && (p.id !== 'cloud' || cloud) && (p.id !== 'rooms' || rooms) && (p.id !== 'devin' || devin));
 }
 
 const pageLabel = (id: SettingsPageId) => SETTINGS_PAGES.find((p) => p.id === id)?.label ?? id;
@@ -81,7 +82,8 @@ const ENTRIES: Entry[] = [
   { page: 'codex', label: 'Signed in', say: 'Codex accounts', anchor: 'usage', words: 'codex account accounts login subscription add email this computer local' },
   { page: 'codex', label: 'Cloud accounts', say: 'Codex cloud accounts', anchor: 'cloud-accounts', words: 'codex cloud remote accounts limit' },
   { page: 'codex', label: 'Permission mode', say: 'Codex permission mode', anchor: 'permissions', words: 'codex permissions sandbox read only full access' },
-  { page: 'antigravity', label: 'Signed in', say: 'Antigravity accounts', anchor: 'usage', words: 'antigravity agy gemini google account login sign in' },
+  { page: 'antigravity', label: 'Signed in', say: 'Antigravity accounts', anchor: 'usage', words: 'antigravity agy gemini google account login sign in usage limits quota' },
+  { page: 'devin', label: 'Signed in', say: 'Devin usage', anchor: 'usage', words: 'devin usage limits quota plan account' },
   // The Memory group folded into the Agents card (w-e5225b62ba), so these three
   // land on `at-once` together. An anchor naming a group that no longer exists
   // is a search result that scrolls nowhere.

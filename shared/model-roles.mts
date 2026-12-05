@@ -139,6 +139,17 @@ export function roleEngineLabel(engine: RoleEngine): string {
   return ROLE_ENGINE_LABELS[engine] ?? engine;
 }
 
+/** Engines of enabled roles while model roles are turned on. */
+export function roleEnginesInUse(raw: unknown): Set<RoleEngine> {
+  const cfg = normalizeModelRoles(raw);
+  if (!cfg.enabled) return new Set();
+  const used = new Set<RoleEngine>();
+  for (const id of ROLE_IDS) {
+    if (cfg.roles[id].enabled) used.add(cfg.roles[id].engine);
+  }
+  return used;
+}
+
 const VALID_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
 const SAFE_MODEL_RE = /^[a-z0-9][a-z0-9._:/-]{0,79}$/i;
 

@@ -1003,6 +1003,9 @@ export interface AccountUsageReading {
   error?: string | null;
   /** Main could not confirm whose numbers these were, so it sent none. */
   unconfirmed?: boolean;
+  plan?: string | null;
+  account?: string | null;
+  signedOut?: boolean;
 }
 
 export interface SupervisorStatus {
@@ -1865,8 +1868,8 @@ declare global {
       windowHeld?(ms: number): Promise<boolean>;
       // Its long tasks and slow answers to input over the last minute (./window-lag.ts).
       windowLag?(lag: { longMs: number; longest: number; slow: number; worst: number }): Promise<boolean>;
-      refreshUsage?(p?: { engine?: 'claude' | 'codex'; ask?: boolean }): Promise<{ ok: boolean; reading?: Usage; error?: string }>;
-      accountUsage?(p: { refresh?: boolean; engine?: 'claude' | 'codex' }): Promise<{ readings: AccountUsageReading[] }>;
+      refreshUsage?(p?: { engine?: 'claude' | 'codex' | 'antigravity' | 'devin'; ask?: boolean }): Promise<{ ok: boolean; reading?: Usage; error?: string }>;
+      accountUsage?(p: { refresh?: boolean; engine?: 'claude' | 'codex' | 'antigravity' | 'devin' }): Promise<{ readings: AccountUsageReading[] }>;
       // Whether a screen reader is running, which is what decides xterm's
       // accessibility tree. Optional: a preload from before this channel
       // existed has no such function, and `api.assistiveTech` reads that as no.

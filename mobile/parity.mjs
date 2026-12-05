@@ -21,6 +21,7 @@ const KEYS = 'a keyboard shortcut, and a phone has no keyboard to learn';
 const SELLS = 'the phone app sells nothing, so the App Store takes no cut (guideline 3.1)';
 const SECRET = 'keys and tokens stay off the phone and out of the cloud copy';
 const AGY = 'agy is found on the computer and signed in in its terminal';
+const DEVIN = 'devin is a local CLI on the computer with no cloud side';
 
 const P = 'mobile/src/lib/palette.ts';
 const MENU = 'mobile/src/ui/ThreadMenu.tsx';
@@ -135,6 +136,7 @@ export const PARITY = {
   'settings-page:claude': { phone: SET, find: "id: 'claude'" },
   'settings-page:codex': { phone: SET, find: "id: 'codex'" },
   'settings-page:antigravity': { desktopOnly: AGY },
+  'settings-page:devin': { desktopOnly: DEVIN },
   'settings-page:running': { phone: SET, find: "id: 'running'" },
   'settings-page:instructions': { phone: SET, find: "id: 'instructions'", still: 'ADHD mode only; the instruction text stays on the computer' },
   'settings-page:projects': { phone: SET, find: "id: 'projects'" },
@@ -170,6 +172,7 @@ export const PARITY = {
   'settings:codex/Cloud accounts': { phone: SET, find: 'cloudInUseName(s.settings!.workspace, engine)' },
   'settings:codex/Permission mode': { phone: SET, find: "key: 'codexMode'" },
   'settings:antigravity/Signed in': { desktopOnly: AGY },
+  'settings:devin/Signed in': { desktopOnly: DEVIN },
   'settings:files/Keep files in the cloud': { desktopOnly: MAC },
   'settings:files/Take big files off this computer': { desktopOnly: MAC },
   'settings:cloud/Your plan': { desktopOnly: SELLS },
@@ -179,6 +182,7 @@ export const PARITY = {
   'settings:running/Hold heavy work when memory is short': { phone: SET, find: 'label="Hold heavy work when memory is short"' },
   'settings:running/Stop programs agents leave behind': { phone: SET, find: 'label="Stop programs agents leave behind"' },
   'settings:running/Something felt slow': { phone: SET, find: 'label="Something felt slow"' },
+  'settings:running/Model roles': { desktopOnly: 'specialist roles run local CLIs on the computer' },
   'settings:running/Terminal sessions': { phone: SET, find: '<Group label="Terminal sessions">' },
   'settings:running/Bring in new chats': { phone: SET, find: 'label="Bring in new chats"' },
   'settings:instructions/Instructions for every agent': { missing: 'instruction text is kept out of the cloud on purpose; putting it on the phone is a privacy decision' },

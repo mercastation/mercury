@@ -70,6 +70,12 @@ import { branchesIn, hasBranch } from './project-branches.mts';
 import { finishProjectBrowserSignIn, projectBrowserStatus, signInToProjectBrowser } from './project-browser/app.mts';
 import { ICON_KINDS, clearProjectIcon, setProjectIcon, setProjectName } from './project-identity.mts';
 import { ClaudeUsage } from './claude-usage.mts';
+import { PlanUsage, readPlanAccountUsage } from './plan-usage.mts';
+import { readAntigravityUsage } from './antigravity-usage.mts';
+import { readDevinUsage } from './devin-usage.mts';
+import { ANTIGRAVITY_USAGE_UNREADABLE } from '../shared/antigravity-usage.mts';
+import { DEVIN_USAGE_UNREADABLE } from '../shared/devin-usage.mts';
+import { normalizeModelRoles, roleEnginesInUse } from '../shared/model-roles.mts';
 import { AccountUsage } from './account-usage.mts';
 import { effectiveProfiles } from './account-discovery.mts';
 import { accountIdentity } from './account-tooling.mts';
@@ -91,7 +97,7 @@ import { AgentSchedule } from './agent-schedule.mts';
 import { agentKey, agentRowId } from '../shared/agents.mts';
 import { chatFromSession, rowForSession } from '../shared/bring-in.mts';
 import { machineryPath, storeRootEnv } from './store/home.mts';
-import { readRoleThreadSnapshot } from '../mcp/core/roles.mts';
+import { findRoleBinary, readRoleThreadSnapshot } from '../mcp/core/roles.mts';
 import { EVENT_NAMES } from '../shared/analytics-events.mts';
 import { appFinder } from './everything-found.mts';
 import { openedOf } from '../shared/opened-lately.mts';
@@ -221,6 +227,8 @@ export interface IpcDeps<W extends IpcWindow = IpcWindow> {
   liveAt?: string | null;
   /** The apps that can open a file (main/open-with.mts). */
   listApps?: (file: string) => Promise<AppThatOpens[]>;
+  agyUsage?: PlanUsage;
+  devinUsage?: PlanUsage;
 }
 
 export interface TeammateArgs {
@@ -317,7 +325,7 @@ const TEAMMATE_OPS = new Set(['create', 'describe', 'start', 'update', 'stop', '
 const ROOM_OPS = new Set(['refresh', 'send', 'markRead', 'markDone', 'undoDone', 'later', 'markUnread', 'react', 'decide','edit', 'deleteMessage', 'putFile', 'putFileFrom', 'file', 'fileOnDisk', 'fileText', 'markFile', 'older', 'saveProfile', 'goInvisible', 'comeBack', 'link', 'revokeLink', 'preview', 'listed', 'invitesSent', 'joinByLink', 'joinListed', 'acceptInvite', 'invite', 'create', 'rename', 'leave', 'remove', 'pin', 'mute'] as const);
 type RoomOp = typeof ROOM_OPS extends Set<infer O> ? O : never;
 
-export function registerIpc<W extends IpcWindow>({ store, supervisor, config, window, analytics = NO_ANALYTICS, docGrants = null, updater = NO_UPDATER, host, team = null, connections = null, copies = null, meetings = null, onCount = () => {}, froze = null, liveAt = null, listApps = (file) => appsThatOpen(file) }: IpcDeps<W>) {
+export function registerIpc<W extends IpcWindow>({ store, supervisor, config, window, analytics = NO_ANALYTICS, docGrants = null, updater = NO_UPDATER, host, team = null, connections = null, copies = null, meetings = null, onCount = () => {}, froze = null, liveAt = null, listApps = (file) => appsThatOpen(file), agyUsage: agyUsageIn, devinUsage: devinUsageIn }: IpcDeps<W>) {
   // The three Electron things, or a plain Node stand-in for them. There is no
   // default: a caller that forgets says so here rather than throwing eighty
   // lines further down on `ipcMain.handle` of undefined.
@@ -538,13 +546,37 @@ export function registerIpc<W extends IpcWindow>({ store, supervisor, config, wi
   // The cloud's look at the same account can be the newer reading after a reset.
   supervisor.onCloudReading = (profile, reading) => usage.adopt({ ...reading, profile });
 
-  ipcMain.handle('zero:refresh-usage',async (event, { engine = DEFAULT_ENGINE, ask = false }: { engine?: string; ask?: boolean } = {}) => {
+  const agyUsage = agyUsageIn ?? new PlanUsage({
+    fetch: () => readAntigravityUsage(config.antigravityBin ?? null, { env: supervisor._workerEnv('antigravity') }),
+    onChange: push,
+    unreadable: ANTIGRAVITY_USAGE_UNREADABLE,
+  });
+
+  const devinUsage = devinUsageIn ?? new PlanUsage({
+    fetch: () => readDevinUsage({
+      home: config.home,
+      bin: findRoleBinary(
+        'devin',
+        { modelRoles: normalizeModelRoles(config.modelRoles), devinBin: typeof config.devinBin === 'string' ? config.devinBin : null },
+        process.env,
+        { home: config.home },
+      ),
+    }),
+    onChange: push,
+    unreadable: DEVIN_USAGE_UNREADABLE,
+  });
+
+  ipcMain.handle('zero:refresh-usage', async (event, { engine = DEFAULT_ENGINE, ask = false }: { engine?: string; ask?: boolean } = {}) => {
     if (event.senderFrame?.parent || (event.sender && event.sender !== window.webContents)) throw Error('Usage refresh is only available in the main app window.');
     // Codex asks OpenAI only when the person pressed Refresh (`ask`); opening
     // the page reads what this computer already has.
-    if (engine !== DEFAULT_ENGINE) {
+    if (engine === 'codex') {
       const reading = ask ? await supervisor.askCodexUsage() : supervisor.refreshCodexUsage();
       return reading ? { ok: true, reading: { engine, ...reading } } : { ok: false, error: 'Codex has reported no usage on this computer yet.' };
+    }
+    if (engine === 'antigravity' || engine === 'devin') {
+      const result = await (engine === 'antigravity' ? agyUsage : devinUsage).refreshNow();
+      return result.reading ? { ...result, reading: { engine, ...result.reading } } : result;
     }
     const result = await usage.refreshNow();
     return result.reading ? { ...result, reading: { engine: DEFAULT_ENGINE, ...result.reading } } : result;
@@ -564,7 +596,8 @@ export function registerIpc<W extends IpcWindow>({ store, supervisor, config, wi
     if (event.senderFrame?.parent || (event.sender && event.sender !== window.webContents)) throw Error('Usage is only available in the main app window.');
     // Codex's are files on this computer, read on every ask.
     if (engine === 'codex') return { readings: supervisor.codexAccountUsage() };
-    if (engine === 'antigravity') return { readings: [] };
+    if (engine === 'antigravity') return { readings: await readPlanAccountUsage(agyUsage, { refresh: !!refresh }) };
+    if (engine === 'devin') return { readings: await readPlanAccountUsage(devinUsage, { refresh: !!refresh }) };
     const profiles = effectiveProfiles(config.authProfiles, { home: config.home });
     // The cloud's logins too; a look takes a sandbox session, so the page is
     // not held for it and redraws off the snapshot when it lands.
@@ -764,6 +797,23 @@ export function registerIpc<W extends IpcWindow>({ store, supervisor, config, wi
   // `ask.since` names the last answer the screen holds, and the threads that
   // did not change since are left out (shared/snapshot-delta.mts).
   const snapshots = snapshotSender();
+  // ANTIGRAVITY'S AND DEVIN'S READINGS FOR A SNAPSHOT. Only the corner's
+  // engine and an enabled role's engine may start a read (agy for about three
+  // seconds, Devin one request); any other is only peeked, so a snapshot never
+  // spends work on a number nothing draws.
+  const planReadings = (usageFor: string) => {
+    const roleEngines = roleEnginesInUse(config.modelRoles);
+    const agyMayRead = config.antigravitySignedIn !== false && (usageFor === 'antigravity' || roleEngines.has('antigravity'));
+    return {
+      antigravity: agyMayRead ? agyUsage.read() : agyUsage.peek(),
+      devin: roleEngines.has('devin') ? devinUsage.read() : devinUsage.peek(),
+    };
+  };
+  // The window is sent the figures, never Devin's plan or the account's name.
+  const withoutNames = <T extends object>(value: T): Omit<T, 'plan' | 'account'> => {
+    const { plan: _plan, account: _account, ...rest } = value as T & { plan?: unknown; account?: unknown };
+    return rest;
+  };
   ipcMain.handle('zero:snapshot', (_e, ask?: { since?: string; open?: { id?: string; product?: string } | null }) => {
     const now = Date.now();
     const items = store.listItems(now);
@@ -780,9 +830,9 @@ export function registerIpc<W extends IpcWindow>({ store, supervisor, config, wi
     // spends twenty-five seconds of somebody's machine on a number nothing will
     // draw -- which is what a Codex-only workflow paid every five minutes until
     // now. The Codex side never starts anything at all (main/codex-usage.mts).
-    // An engine with no reading of its own (Antigravity) shows none, never another's.
-    const reading = usageFor === 'antigravity' ? null : usageFor === DEFAULT_ENGINE ? usage.read() : supervisor.codexUsage();
-    const readingOf = (id: string) => (id === DEFAULT_ENGINE ? usage.peek() : id === 'codex' ? supervisor.codexUsage() : null);
+    const plans = planReadings(usageFor);
+    const reading = usageFor === 'antigravity' ? plans.antigravity : usageFor === DEFAULT_ENGINE ? usage.read() : supervisor.codexUsage();
+    const readingOf = (id: string) => (id === DEFAULT_ENGINE ? usage.peek() : id === 'codex' ? supervisor.codexUsage() : id === 'antigravity' || id === 'devin' ? plans[id] : null);
     const alpha = alphaFeatures(config, { onTeam: onTeamNow() });
     return snapshots.answer({
       products: store.listProducts(),
@@ -844,10 +894,11 @@ export function registerIpc<W extends IpcWindow>({ store, supervisor, config, wi
       // subscription it is about, so the screen can say so too. The name is
       // still only DRAWN where this Mac has two agents to tell apart -- that
       // rule is `engineWordFor`'s, in renderer/src/byline.ts.
-      usage: reading && { engine: usageFor, ...reading },
-      usageByEngine: engines.choices.map(({ id }) => {
+      usage: reading && { engine: usageFor, ...withoutNames(reading) },
+      // Antigravity and Devin ride last, whether or not they are choices here.
+      usageByEngine: [...new Set([...engines.choices.map(({ id }) => id), 'antigravity', 'devin'])].map((id) => {
         const value = id === usageFor ? reading : readingOf(id);
-        return value ? { engine: id, ...value } : null;
+        return value ? { engine: id, ...withoutNames(value) } : null;
       }).filter(Boolean),
       // WHETHER A NEWER AGENTBOX IS ALREADY DOWNLOADED AND WAITING. It rides the
       // snapshot for the same reason `restartNeeded` above does: it becomes
@@ -2325,6 +2376,7 @@ export function registerIpc<W extends IpcWindow>({ store, supervisor, config, wi
     // (`Supervisor#_enginesFound`) and never saved: it changes outside the app.
     onSignIn: (engine, signedIn) => {
       config[`${engine}SignedIn`] = signedIn;
+      if (engine === 'antigravity' && signedIn === false) agyUsage.forget();
     },
   });
   // ASKED ONCE AT LAUNCH, and only on a Mac with both, which is the only Mac
@@ -2338,10 +2390,15 @@ export function registerIpc<W extends IpcWindow>({ store, supervisor, config, wi
   // Antigravity's model list and whether it is signed in are one call, and
   // only `agy` can answer either; asked in the background at launch.
   const readAntigravity = async () => {
+    const prevEmail = config.antigravityEmail ?? null;
     const { signedIn, email } = await readAntigravityModels(config.antigravityBin);
-    if (signedIn !== null) config.antigravitySignedIn = signedIn;
-    // Whose it is, for its tile and for matching it to its cloud sign-in.
-    if (signedIn !== null) config.antigravityEmail = signedIn ? email : null;
+    if (signedIn !== null) {
+      config.antigravitySignedIn = signedIn;
+      const nextEmail = signedIn ? email : null;
+      // Whose it is, for its tile and for matching it to its cloud sign-in.
+      config.antigravityEmail = nextEmail;
+      if (!signedIn || (prevEmail !== null && nextEmail !== null && prevEmail !== nextEmail)) agyUsage.forget();
+    }
     // agy answers seconds after launch, after the screen has read the lists.
     if (!window.isDestroyed()) window.webContents.send('zero:models-changed');
     return signedIn;

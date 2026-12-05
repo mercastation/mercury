@@ -33,6 +33,9 @@ import { headlineLimit, limitRows, limitsStillRunning, limitsToShow, usageSenten
 import { agoQuiet } from '../format';
 import type { Usage } from '../types';
 import { engineLabel } from '../../../shared/engines.mts';
+import { isRoleEngine, roleEngineLabel } from '../../../shared/model-roles.mts';
+
+const usageEngineLabel = (id: string) => (isRoleEngine(id) ? roleEngineLabel(id) : engineLabel(id));
 
 // It is the one threshold and it is deliberately high: a corner that shouts at
 // half is a corner that is shouting all day. Stated as what is SPENT, like
@@ -56,14 +59,14 @@ export function agentsInUse(all: Usage[], recent: string | null, sent: Usage | n
   // figure about this agent any more (w-7b7182ef61).
   const fresh = all.filter((u) => now - u.at < WEEK && headlineLimit(limitsStillRunning(u.limits, now)));
   const last = fresh.find((u) => u.engine === recent) ?? fresh.find((u) => u.engine === sent?.engine) ?? fresh[0];
-  return last ? [last, ...fresh.filter((u) => u !== last)].map((u) => ({ word: engineLabel(u.engine), usage: u })) : [];
+  return last ? [last, ...fresh.filter((u) => u !== last)].map((u) => ({ word: usageEngineLabel(u.engine), usage: u })) : [];
 }
 export function UsagePill({ all, recent = null, ...props }: Parameters<typeof UsageOne>[0] & { all?: Usage[]; recent?: string | null }) {
   if (!props.sidebar) return <UsageOne {...props} />;
   const agents = agentsInUse(all ?? (props.usage ? [props.usage] : []), recent, props.usage, props.now);
   const last = agents[0]?.usage ?? props.usage;
   if (!last) return null;
-  return <UsageOne {...props} usage={last} engineWord={engineLabel(last.engine)} agents={agents} />;
+  return <UsageOne {...props} usage={last} engineWord={usageEngineLabel(last.engine)} agents={agents} />;
 }
 
 function UsageOne({ usage, now, engineWord = null, onOpen, sidebar = false, folded = false, agents = [] }: {

@@ -2307,7 +2307,7 @@ export default function App() {
   }, []);
 
   // The sidebar's usage row opens the page its agent's limits and accounts are on.
-  const openAgentSettings = (engine: string) => { setTeamOpen(false); setOpenCard(null); closeSearch(); setFocused(null); setSettingsPane(engine === 'codex' ? 'codex' : 'claude'); setSettingsVisit((n) => n + 1); setSettingsOpen(true); };
+  const openAgentSettings = (engine: string) => { setTeamOpen(false); setOpenCard(null); closeSearch(); setFocused(null); setSettingsPane(engine === 'codex' || engine === 'antigravity' || engine === 'devin' ? engine : 'claude'); setSettingsVisit((n) => n + 1); setSettingsOpen(true); };
 
   // THE WHOLE BOX, and then the box she is looking at. Her filter
   // (w-aa3fa4cbf0) is applied here and only here, so the menu can count every

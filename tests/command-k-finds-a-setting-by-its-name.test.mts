@@ -112,7 +112,7 @@ describe('the wiring', () => {
   it('hands ⌘K the pages Settings draws, and opens Settings on the row picked', () => {
     expect(app).toMatch(/findSettings=\{[\s\S]{0,400}settingRows\(/);
     expect(app).toMatch(/setSettingsPane\(hit\.anchor \? `\$\{hit\.page\}#\$\{hit\.anchor\}` : hit\.page\)/);
-    expect(settings).toMatch(/pagesOn\(\{ team: !!teamPane, cloud: !!cloudPlans, rooms: !!roomsPane \}\)/);
+    expect(settings).toMatch(/pagesOn\(\{ team: !!teamPane, cloud: !!cloudPlans, rooms: !!roomsPane, devin: !!w\?\.roleEnginesAvailable\?\.devin \}\)/);
   });
 
   it('lands Settings on the group the row names, lit', () => {

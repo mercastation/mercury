@@ -192,7 +192,7 @@ export const HARNESS_DEFINITIONS: readonly HarnessDefinition[] = freeze([
     // A Gemini key (`gemini-api-key`), Google Cloud credentials (`agent-platform`)
     // or a custom model's key would bill something other than the person's plan.
     scrubPatterns: [...EVERY_PROVIDER_KEY, '^CLOUDSDK_'],
-    capabilities: { nativeCommands: false, fork: false, nativeReview: false, remoteControl: false, inlineImages: true, claudeEffort: false, planLimits: false },
+    capabilities: { nativeCommands: false, fork: false, nativeReview: false, remoteControl: false, inlineImages: true, claudeEffort: false, planLimits: true },
     imageInstruction: 'Each one is attached to this message as an image, and is also on disk at the absolute path below.',
   },
 ]);

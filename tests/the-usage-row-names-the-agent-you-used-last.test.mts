@@ -49,6 +49,9 @@ describe('the row', () => {
   it('names the agent you used last, with its figure', () => {
     expect(said(row({ recent: 'claude' }))).toBe('Claude Code 47%');
     expect(said(row({ recent: 'codex' }))).toBe('Codex 64%');
+    const devin = reading('devin', 18);
+    expect(said(row({ all: [claude, devin], recent: 'devin' }))).toBe('Devin 18%');
+    expect(agentsInUse([claude, devin], 'devin', claude, NOW).map((a) => a.word)).toEqual(['Devin', 'Claude Code']);
   });
   it('falls back to the reading the app sent when it cannot tell which you used last', () => {
     expect(said(row({ recent: null }))).toBe('Claude Code 47%');

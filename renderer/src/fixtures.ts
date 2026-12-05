@@ -920,6 +920,8 @@ export const fixtureSettings = {
   ok: true,
   workspace: {
     agentsRunning: true,
+    // Devin and agy are on this Mac, so their Settings pages are drawn.
+    roleEnginesAvailable: { claude: true, antigravity: true, devin: true, codex: true },
     sessionsAtOnce: 3,
     memoryGate: { on: true, slots: null, slotsAuto: 2, slotsMax: 12, now: null },
     leftovers: { on: true, now: 'Finished agents have left 40 programs running. 40 stop when you close their tasks.' },
