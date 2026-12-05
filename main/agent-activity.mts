@@ -5,7 +5,7 @@ import { commandWork, isBookkeeping, PLAIN_PATTERN, shortPath } from '../shared/
 import type { BackgroundTask } from './claude-input.mts';
 import { TURN_DONE, toolWordOf, STORE_SERVERS } from './antigravity.mts';
 import type { AcpFrame } from './antigravity.mts';
-import { isRoleId, ROLE_SPECS, type ActiveRoleCall } from '../shared/model-roles.mts';
+import { isRoleId, ROLE_SPECS, shortenRoleMessage, type ActiveRoleCall } from '../shared/model-roles.mts';
 
 export interface ActiveTool { id: string; label: string; detail: string; startedAt: number; background?: boolean; role?: string; roleCount?: number }
 export interface ActivitySession { activeTools?: Map<string, ActiveTool> }
@@ -60,9 +60,8 @@ export function roleActivityLabel(role: unknown, model: string | null | undefine
   const name = isRoleId(roleWord) ? ROLE_SPECS[roleWord].label : (roleWord ? roleWord[0].toUpperCase() + roleWord.slice(1) : 'Specialist');
   const mod = roleDisplayModel(model);
   const head = mod ? `${name} (${mod})` : name;
-  const msg = clean(message);
-  if (!msg) return `Asking ${head}`;
-  const cut = msg.length > 72 ? `${msg.slice(0, 71).replace(/\s+\S*$/, '')}…` : msg;
+  const cut = shortenRoleMessage(clean(message), 72);
+  if (!cut) return `Asking ${head}`;
   return `${head} · ${cut}`;
 }
 

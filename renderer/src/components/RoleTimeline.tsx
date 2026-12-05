@@ -6,6 +6,7 @@ import {
   ROLE_IDS,
   ROLE_SPECS,
   roleEngineLabel,
+  shortenRoleMessage,
   type RoleThreadSnapshot,
 } from '../../../shared/model-roles.mts';
 import './role-timeline.css';
@@ -29,8 +30,7 @@ function formatTokens(n: number): string {
 }
 
 function snippet(text: string, max: number): string {
-  const clean = text.replace(/\s+/g, ' ').trim();
-  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+  return shortenRoleMessage(text, max);
 }
 
 export function RoleTimeline({

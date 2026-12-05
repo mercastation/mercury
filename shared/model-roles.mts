@@ -259,6 +259,35 @@ const trim = (s: string, max: number) => {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 };
 
+/**
+ * Shortens embedded absolute/worktree paths inside a specialist prompt so live
+ * progress lines show the task instead of `/Users/.../.claude/worktrees/w-...`.
+ */
+export function shortenRoleMessage(raw: string, max = 72): string {
+  let text = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  // Replace absolute paths inside a task worktree with their repo-relative tail.
+  text = text.replace(/\/[^\s,.;:)"'`]+\/\.claude\/worktrees\/w-[0-9a-f]{6,}\/([^\s,.;:)"'`]+)/gi, '$1');
+  // Drop redundant "in /.../worktrees/w-xxxx" folder preamble since specialists already run there.
+  text = text.replace(/^(?:in|inside|under)\s+\/[^\s,.;:)"'`]+\/\.claude\/worktrees\/w-[0-9a-f]{6,}[,:]?\s+/i, '');
+  text = text.replace(/\b(?:in|inside|under)\s+\/[^\s,.;:)"'`]+\/\.claude\/worktrees\/w-[0-9a-f]{6,}\b/gi, '');
+  text = text.replace(/\/[^\s,.;:)"'`]+\/\.claude\/worktrees\/w-[0-9a-f]{6,}\b/gi, 'this worktree');
+  // Shorten remaining deep absolute paths to their last 2 segments.
+  text = text.replace(/\/(?:Volumes|Users|home|private|var|opt|etc|tmp)\/[^\s,.;:)"'`]+/g, (match) => {
+    const parts = match.split('/').filter(Boolean);
+    return parts.length <= 2 ? match : `…/${parts.slice(-2).join('/')}`;
+  });
+  text = text.replace(/\s+/g, ' ').replace(/^[,;:\s]+/, '').trim();
+  if (text && /^[a-z]/.test(text) && !/^[a-z0-9_.-]+\//.test(text)) {
+    text = text[0].toUpperCase() + text.slice(1);
+  }
+  if (text.length <= max) return text;
+  const sliced = text.slice(0, max - 1);
+  const wordCut = sliced.replace(/\s+\S*$/, '');
+  const kept = wordCut.length >= Math.floor(max * 0.45) ? wordCut : sliced;
+  return `${kept.trimEnd()}…`;
+}
+
 /** Keeps oversized replies from flooding the orchestrator's context window. */
 export function boundDirectReply(reply: string, artifactPath: string, cap = DIRECT_REPLY_CHAR_CAP): { text: string; truncated: boolean; fullChars: number } {
   const clean = reply.trim();

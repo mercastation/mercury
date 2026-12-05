@@ -17,6 +17,7 @@ import {
   formatConversationDigest,
   normalizeModelRoles,
   rolesBrief,
+  shortenRoleMessage,
 } from '../shared/model-roles.mts';
 import {
   acquireWriteLock,
@@ -540,6 +541,16 @@ describe('specialist roles converse on the same thread', () => {
 
     // Merging `.active.json` replaces raw ask_role entries with model-enriched lines and drives `helpers`.
     expect(roleActivityLabel('explorer', 'swe-2-1', 'Scan routes')).toBe('Explorer (SWE-2.1) · Scan routes');
+    // Long worktree/absolute paths are shortened cleanly instead of collapsing to "In…".
+    expect(roleActivityLabel(
+      'explorer',
+      'swe-2-1',
+      'In /Volumes/Disk/demo/app/.claude/worktrees/w-d723c2f49e read main/ipc.mts and explain push flow',
+    )).toBe('Explorer (SWE-2.1) · Read main/ipc.mts and explain push flow');
+    expect(shortenRoleMessage('Inspect /Volumes/Disk/demo/app/.claude/worktrees/w-d723c2f49e/renderer/src/Live.tsx', 60))
+      .toBe('Inspect renderer/src/Live.tsx');
+    expect(shortenRoleMessage('Check /Users/alice/workspace/service/src/auth/verify.ts for bugs', 60))
+      .toBe('Check …/auth/verify.ts for bugs');
     const merged = mergeRoleActivity(
       [
         { id: 'read-1', label: 'Reading main/supervisor.mts', detail: '', startedAt: 100 },
