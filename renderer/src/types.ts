@@ -2,6 +2,7 @@
 // shared/work-items.mts; these are just the shapes that cross the bridge.
 
 import type { Engine } from '../../shared/engines.mts';
+import type { ModelRolesConfig, RoleEngine } from '../../shared/model-roles.mts';
 import type { AgentVoice } from '../../shared/agent-voice.mts';
 import type { CarryState } from '../../shared/carried-files.mts';
 import type { FileLinkAsk, FileLinkState, LinkAccess, LinkCan, LinkComment, LinkPerson, PublicLink } from './api';
@@ -1744,6 +1745,8 @@ export interface WorkspaceSettings {
   // Whether the ADHD mode rules ride under "How agents write to you". Off
   // unless she turned it on (w-5737fe67cf).
   adhdMode?: boolean;
+  modelRoles?: ModelRolesConfig;
+  roleEnginesAvailable?: Record<RoleEngine, boolean>;
   // New Claude Code and Codex chats come in on their own (w-62228098e6).
   importNew?: boolean;
   alpha?: { rooms: boolean; teammates?: boolean; multiplayer?: boolean };

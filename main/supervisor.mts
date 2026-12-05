@@ -211,6 +211,7 @@ import { askEngine } from './ask-the-engine.mts';
 import type { EngineAnswer } from './ask-the-engine.mts';
 import { takeAccountRecheck } from './account-recheck.mts';
 import { runsOn } from './runs-on.mts';
+import { normalizeModelRoles, rolesBrief } from '../shared/model-roles.mts';
 import { MemoryGateServer, defaultSocketPath as memoryGateSocketPath, readMacPressure } from './memory-gate-server.mts';
 import { startDecision, readMacPressureNow, SETTLE_MS, STALE_MS } from './start-hold.mts';
 import { MemoryLog } from './memory-log.mts';
@@ -352,6 +353,7 @@ export interface SupervisorConfig {
   antigravityEmail?: string | null;
   antigravityMode?: string | null;
   cloudAntigravityMode?: string | null;
+  modelRoles?: unknown;
   codexHome?: string | null;
   codexModel?: string | null;
   codexMode?: string | null;
@@ -11243,7 +11245,10 @@ export class Supervisor {
     // the run is ON is a fact of the same kind, and it sits beside them.
     const ranked = [standing, project, teammate, messages, adhd, teammate && howYourRunEnds()];
     // With the app's own rules, which every real run carries, and above them.
-    if (messages) ranked.splice(ranked.indexOf(messages), 0, this.howAThreadChangesModel());
+    if (messages) {
+      const roles = this.modelRolesBrief();
+      ranked.splice(ranked.indexOf(messages), 0, ...(roles ? [this.howAThreadChangesModel(), roles] : [this.howAThreadChangesModel()]));
+    }
     const system = fillName([this._connectionsBrief(item.product), projectBrowserBrief(this.config, item.product), this._whatThisRunIsOn(engine, claudeModel, engine === 'claude' ? claudeEffort : effort), ...ranked].filter(Boolean).join('\n\n'));
     // `fork` IS THE FLAG THAT MAKES IT A FORK RATHER THAN A CONTINUATION: the
     // resumed conversation is written on under a NEW id, so the row it came
@@ -11397,6 +11402,10 @@ export class Supervisor {
       'same conversation. If they asked for a model this computer does not offer,',
       'ask them instead.',
     ].join('\n');
+  }
+
+  modelRolesBrief() {
+    return rolesBrief(normalizeModelRoles(this.config.modelRoles));
   }
 
   // Only a project holding the team's look hears about it (shared/team-look.mts).
@@ -12228,14 +12237,14 @@ export class Supervisor {
   }
 
   /** What one Antigravity run is started with: the command line, and the store and the connections in ACP's shape. */
-  _antigravityLaunch(plan: SpawnPlan, item: Pick<WorkItem, 'id' | 'product'>, { skipQuestions = false }: { skipQuestions?: boolean } = {}) {
+  _antigravityLaunch(plan: SpawnPlan, item: Pick<WorkItem, 'id' | 'product'>, { skipQuestions = false, cwd = null }: { skipQuestions?: boolean; cwd?: string | null } = {}) {
     const acp = (name: string, server: { command: string; args?: string[]; env?: Record<string, string | null | undefined> }): AcpMcpServer => ({
       name,
       command: server.command,
       args: [...(server.args ?? [])],
       env: Object.entries(server.env ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string').map(([key, value]) => ({ name: key, value })),
     });
-    const store = this._codexStoreServer(item as WorkItem);
+    const store = this._codexStoreServer(item as WorkItem, cwd);
     const connections = plan.connectionServers ?? {};
     return {
       bin: this.config.antigravityBin ?? null,
@@ -12253,7 +12262,7 @@ export class Supervisor {
     const here = isAntigravityMode(this.config.antigravityMode) ? this.config.antigravityMode : null;
     const chosen = cloud ? cloudAntigravityMode(this.config.cloudAntigravityMode, asked, here) : asked ?? here;
     const agy = agyLaunchFor(isAntigravityMode(chosen) ? chosen : null);
-    const launch = this._antigravityLaunch(plan, item, { skipQuestions: agy.skipQuestions });
+    const launch = this._antigravityLaunch(plan, item, { skipQuestions: agy.skipQuestions, cwd });
     let worker: AntigravityWorker | null = null;
     // A CLOUD RUN IS THE SAME WORKER on `agy acp` in the sandbox, reached
     // through the relay (main/cloud/run-cli.mts --agentbox-agy), which brings
@@ -12617,7 +12626,7 @@ export class Supervisor {
     return codexHome({ configured: this.config.codexHome, env: this._workerEnv('codex') });
   }
 
-  _codexStoreServer(item: WorkItem) {
+  _codexStoreServer(item: WorkItem, cwd: string | null = null) {
     const command = this.storeMcpCommand();
     if (!command) return null;
     return this._toolServer({
@@ -12627,6 +12636,8 @@ export class Supervisor {
         STORE_ACCOUNT_ID: this.config.accountId,
         ...storeRootEnv(this.config.storeRoot),
         ...teamPersonEnv(),
+        ZERO_APP_DIR: this.appDir,
+        ...(cwd ? { ZERO_CWD: cwd } : {}),
         ZERO_PRODUCT: item.product,
         ZERO_ITEM: item.id,
       },
@@ -13299,7 +13310,12 @@ export class Supervisor {
     // this task's programs between its last check and this agent arriving
     // (main/leftovers.mts, agreed with Codex).
     this._leftoverCleaner?.starting(item.id);
-    const env = this._workerEnv(engine);
+    const env: NodeJS.ProcessEnv = {
+      ...this._workerEnv(engine),
+      ZERO_APP_DIR: this.appDir,
+      ZERO_CWD: cwd,
+      ...(engineOf(engine) === 'claude' && profile && profile !== 'default' ? { ZERO_CLAUDE_CONFIG_DIR: profile } : {}),
+    };
     // A CLOUD RUN IS THE SAME HARNESS, A DIFFERENT PROGRAM: Claude Code's runs
     // main/cloud/run-cli.mts with the same arguments (main/harnesses/claude.mts),
     // Codex's talks to an app-server in the sandbox (`_spawnCodexWorker`).
@@ -15568,6 +15584,7 @@ export class Supervisor {
           STORE_ACCOUNT_ID: this.config.accountId,
           ...storeRootEnv(this.config.storeRoot),
           ...teamPersonEnv(),
+          ZERO_APP_DIR: this.appDir,
         },
       };
     }

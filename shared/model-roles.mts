@@ -1,0 +1,233 @@
+// Configurable specialist roles that converse on the same thread using each
+// provider's own subscription (Claude Code, Antigravity, Devin, Codex).
+// Pure and renderer-safe: no filesystem, process, or transport imports.
+
+export const ROLE_IDS = Object.freeze(['architect', 'orchestrator', 'implementer', 'explorer'] as const);
+export type RoleId = (typeof ROLE_IDS)[number];
+
+export const ROLE_ENGINES = Object.freeze(['claude', 'antigravity', 'devin', 'codex'] as const);
+export type RoleEngine = (typeof ROLE_ENGINES)[number];
+
+export type RoleAccess = 'read' | 'write' | 'lead';
+
+export interface RoleSpec {
+  readonly id: RoleId;
+  readonly label: string;
+  readonly summary: string;
+  readonly access: RoleAccess;
+  readonly mandate: string;
+}
+
+export interface RoleAssignment {
+  engine: RoleEngine;
+  model: string;
+  effort: string | null;
+  enabled: boolean;
+}
+
+export interface ModelRolesConfig {
+  enabled: boolean;
+  roles: Record<RoleId, RoleAssignment>;
+}
+
+export interface RoleExchangeSummary {
+  ts: number;
+  fromRole: RoleId;
+  toRole: RoleId;
+  engine: RoleEngine;
+  model: string;
+  effort: string | null;
+  message: string;
+  reply: string;
+  durationMs: number;
+}
+
+export const MAX_ROLE_DEPTH = 2;
+
+export const ROLE_ENGINE_LABELS: Readonly<Record<RoleEngine, string>> = Object.freeze({
+  claude: 'Claude Code',
+  antigravity: 'Antigravity',
+  devin: 'Devin',
+  codex: 'Codex',
+});
+
+export const ROLE_SPECS: Readonly<Record<RoleId, RoleSpec>> = Object.freeze({
+  architect: {
+    id: 'architect',
+    label: 'Architect',
+    summary: 'Solutions, architecture, and engineering design only (read-only)',
+    access: 'read',
+    mandate: 'Focus strictly on architecture, engineering trade-offs, invariants, and solution design. Inspect files as needed, never edit files, and return a concrete, concise design.',
+  },
+  orchestrator: {
+    id: 'orchestrator',
+    label: 'Orchestrator',
+    summary: 'Leads the thread, delegates work across roles, and reviews results',
+    access: 'lead',
+    mandate: 'Coordinate specialists on this thread: send codebase exploration to explorer, architecture decisions to architect, and implementation/writing to implementer. Keep your own context lean and verify results.',
+  },
+  implementer: {
+    id: 'implementer',
+    label: 'Implementer',
+    summary: 'Writes code, tests, and prose directly in the shared task folder',
+    access: 'write',
+    mandate: 'Implement the requested code, tests, or writing directly in the shared working folder following the given design. Report the files changed and verification performed concisely.',
+  },
+  explorer: {
+    id: 'explorer',
+    label: 'Explorer',
+    summary: 'Fast, low-cost codebase search, file reading, and mechanical gathering (read-only)',
+    access: 'read',
+    mandate: 'Do fast codebase exploration, searching, reading, and mechanical fact-gathering. Never edit files. Return compact, high-signal findings with exact file paths and line numbers.',
+  },
+});
+
+export function defaultModelRoles(): ModelRolesConfig {
+  return {
+    enabled: false,
+    roles: {
+      architect: { engine: 'claude', model: 'fable', effort: 'high', enabled: true },
+      orchestrator: { engine: 'claude', model: 'opus', effort: 'medium', enabled: true },
+      implementer: { engine: 'antigravity', model: 'gemini-4-neon', effort: 'high', enabled: true },
+      explorer: { engine: 'devin', model: 'swe-2-1', effort: 'medium', enabled: true },
+    },
+  };
+}
+
+export function isRoleId(value: unknown): value is RoleId {
+  return typeof value === 'string' && (ROLE_IDS as readonly string[]).includes(value);
+}
+
+export function isRoleEngine(value: unknown): value is RoleEngine {
+  return typeof value === 'string' && (ROLE_ENGINES as readonly string[]).includes(value);
+}
+
+export function roleEngineLabel(engine: RoleEngine): string {
+  return ROLE_ENGINE_LABELS[engine] ?? engine;
+}
+
+const VALID_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+const SAFE_MODEL_RE = /^[a-z0-9][a-z0-9._:/-]{0,79}$/i;
+
+function normalizeEffort(value: unknown, fallback: string | null): string | null {
+  if (value === null || value === '') return null;
+  if (typeof value !== 'string') return fallback;
+  const clean = value.trim().toLowerCase();
+  if (!clean) return null;
+  return VALID_EFFORTS.has(clean) ? clean : fallback;
+}
+
+function normalizeModel(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  const clean = value.trim();
+  return SAFE_MODEL_RE.test(clean) ? clean : fallback;
+}
+
+export function normalizeModelRoles(raw: unknown): ModelRolesConfig {
+  const base = defaultModelRoles();
+  if (!raw || typeof raw !== 'object') return base;
+  const obj = raw as { enabled?: unknown; roles?: unknown };
+  const rolesRaw = obj.roles && typeof obj.roles === 'object' ? (obj.roles as Record<string, unknown>) : {};
+  const roles = { ...base.roles };
+  for (const id of ROLE_IDS) {
+    const fallback = base.roles[id];
+    const entry = rolesRaw[id];
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as { engine?: unknown; model?: unknown; effort?: unknown; enabled?: unknown };
+    roles[id] = {
+      engine: isRoleEngine(item.engine) ? item.engine : fallback.engine,
+      model: normalizeModel(item.model, fallback.model),
+      effort: 'effort' in item ? normalizeEffort(item.effort, fallback.effort) : fallback.effort,
+      enabled: typeof item.enabled === 'boolean' ? item.enabled : fallback.enabled,
+    };
+  }
+  return {
+    enabled: obj.enabled === true,
+    roles,
+  };
+}
+
+export function describeAssignment(role: RoleId, assignment: RoleAssignment): string {
+  const spec = ROLE_SPECS[role];
+  const effort = assignment.effort ? ` (${assignment.effort})` : '';
+  const access = spec.access === 'read' ? 'read-only' : spec.access === 'write' ? 'read/write' : 'lead';
+  return `- ${role} (${spec.label}, ${access}): ${roleEngineLabel(assignment.engine)} / ${assignment.model}${effort} — ${spec.summary}`;
+}
+
+/** System-prompt block added to threads when model roles are enabled. */
+export function rolesBrief(config: ModelRolesConfig, { currentRole = 'orchestrator' }: { currentRole?: RoleId | null } = {}): string {
+  if (!config.enabled) return '';
+  const active = ROLE_IDS.filter((id) => config.roles[id].enabled);
+  if (active.length < 2) return '';
+  const lines = [
+    '# Specialist roles on this thread',
+    '',
+    'To save plan limits, this thread shares one working folder across specialist roles running on their own subscriptions.',
+    'Use `ask_role` to converse with another role inside this same thread (it keeps each role\'s session and shared thread notes) and `list_roles` to inspect roles or recent exchanges:',
+    ...active.map((id) => describeAssignment(id, config.roles[id])),
+    '',
+    'Guidelines:',
+    '- Delegate bulk codebase search, file reading, and mechanical gathering to `explorer` first so expensive models keep a small context.',
+    '- Ask `architect` when you need architecture, engineering design, or tricky trade-offs before changing code.',
+    '- Delegate concrete code edits, tests, and long writing to `implementer`; it edits the same task branch directly, and you review its diff before finishing.',
+    '- Pass crisp, self-contained requests and continue a role\'s session (`continueSession: true`, the default) for follow-up turns.',
+  ];
+  if (currentRole && isRoleId(currentRole)) {
+    lines.push(`- Your role on this turn is \`${currentRole}\`. ${ROLE_SPECS[currentRole].mandate}`);
+  }
+  return lines.join('\n');
+}
+
+/** Focused system instructions handed to a specialist spawned by `ask_role`. */
+export function specialistSystemPrompt(
+  role: RoleId,
+  config: ModelRolesConfig,
+  { fromRole = 'orchestrator', depth = 1 }: { fromRole?: RoleId | null; depth?: number } = {},
+): string {
+  const spec = ROLE_SPECS[role];
+  const parts = [
+    `You are acting as the "${spec.label}" (${role}) specialist in a multi-agent conversation on the same task thread.`,
+    `Requested by: ${fromRole ?? 'orchestrator'}.`,
+    spec.mandate,
+    'Work inside the current working directory (the shared task folder).',
+    'Reply directly to the requesting agent with high-signal, factual output. Do not add filler or repeat the prompt.',
+  ];
+  if (spec.access === 'read') {
+    parts.push('STRICT RULE: Read-only role. Never modify, create, delete, or commit files.');
+  }
+  if (depth < MAX_ROLE_DEPTH && config.enabled) {
+    const peers = ROLE_IDS.filter((id) => id !== role && config.roles[id].enabled);
+    if (peers.length) {
+      parts.push(`Available peer roles if needed: ${peers.join(', ')}.`);
+    }
+  }
+  return parts.join('\n');
+}
+
+const trim = (s: string, max: number) => {
+  const clean = s.trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+};
+
+/** Compact shared conversation log handed to peers so all roles stay aligned on the same thread. */
+export function formatConversationDigest(entries: readonly RoleExchangeSummary[], maxChars = 6000): string {
+  if (!entries.length) return '';
+  const blocks: string[] = [];
+  let used = 0;
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const e = entries[i];
+    const block = [
+      `[${e.fromRole} -> ${e.toRole} (${roleEngineLabel(e.engine)} / ${e.model})]`,
+      `Request: ${trim(e.message, 600)}`,
+      `Reply: ${trim(e.reply, 1400)}`,
+    ].join('\n');
+    if (blocks.length > 0 && used + block.length + 2 > maxChars) break;
+    blocks.unshift(block);
+    used += block.length + 2;
+  }
+  return [
+    '--- Prior role conversation on this thread ---',
+    ...blocks,
+    '--- End prior conversation ---',
+  ].join('\n\n');
+}

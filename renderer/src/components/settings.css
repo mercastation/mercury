@@ -294,3 +294,17 @@
 .set-files-used { font-size: 13px; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .set-files-bar { display: inline-block; width: 164px; height: 2px; margin-left: 14px; vertical-align: middle; background: var(--line); }
 .set-files-bar i { display: block; height: 100%; background: var(--text-dim); }
+
+/* Model roles: per-role engine, model, and effort controls on Running. */
+.set-role-row { flex-wrap: wrap; }
+.set-role-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.set-role-select, .set-role-input {
+  height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px;
+  background: var(--film-strong, var(--wash)); color: var(--text); font: inherit; font-size: 12.5px;
+}
+.set-role-input { width: 132px; }
+.set-role-effort { width: 78px; }
+.set-role-missing {
+  display: inline-block; margin-left: 8px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 999px;
+  font-size: 11px; font-weight: 400; color: var(--text-faint);
+}

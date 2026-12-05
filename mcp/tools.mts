@@ -26,6 +26,8 @@ import { readTeammates, readTeamView, teamDir } from '../main/store/teammates-fi
 import { legacyRoot } from '../main/store/project.mts';
 import { listProductChats, readProductChat } from './core/chat.mts';
 import { lookAtPage } from './core/page.mts';
+import { askRole, listRoles, type AskRoleInput } from './core/roles.mts';
+import { MAX_ROLE_DEPTH, ROLE_IDS } from '../shared/model-roles.mts';
 import { askToSignIn, keepAfterSignIn, keyNamesFor, notToBeSaved, NOT_SAVED, waitForSignIn, WAIT_MS } from './core/sign-in.mts';
 import { WORK_ITEM_STATUSES } from '../shared/work-items.mts';
 import { CONTEXT_WORDS, DONE_STEPS, DONE_STEP_WORDS, SUMMARY_WORDS } from '../shared/thread-cards.mts';
@@ -671,14 +673,41 @@ export function buildTools({ holder, ownItem: givenItem, ownProduct = process.en
   });
 
   // On a cloud machine the computer is asked with request_cloud_resource, which brings such a file back first.
-  if (typeof requestCloudResource !== 'function') tools.push({
-    name: 'bring_back_files',
-    description: `Bring back pictures, films and sound ${Name} moved to the cloud to free space on this computer. One nobody opened for a while leaves its folder, so a file or folder that should be there and is not may come back with this. Give the paths as you would open them, files or folders: a folder brings back everything that left it. Waits up to 45 seconds; call again with the same paths if some are still on their way.`,
-    schema: {
-      paths: z.array(z.string()).min(1).max(200).describe('the files or folders, written out in full or inside a project\'s folder (designs/w-…/shots)'),
-    },
-    run: async ({ paths }: { paths: string[] }) => json(await askToBringBack({ dir: path.join(account.root, '.files-cloud', 'asks'), paths, cwd: process.cwd() })),
-  });
+  if (typeof requestCloudResource !== 'function') {
+    tools.push({
+      name: 'bring_back_files',
+      description: `Bring back pictures, films and sound ${Name} moved to the cloud to free space on this computer. One nobody opened for a while leaves its folder, so a file or folder that should be there and is not may come back with this. Give the paths as you would open them, files or folders: a folder brings back everything that left it. Waits up to 45 seconds; call again with the same paths if some are still on their way.`,
+      schema: {
+        paths: z.array(z.string()).min(1).max(200).describe('the files or folders, written out in full or inside a project\'s folder (designs/w-…/shots)'),
+      },
+      run: async ({ paths }: { paths: string[] }) => json(await askToBringBack({ dir: path.join(account.root, '.files-cloud', 'asks'), paths, cwd: process.cwd() })),
+    });
+
+    tools.push({
+      name: 'list_roles',
+      description: 'List the specialist model roles configured for multi-agent work on this thread (architect, orchestrator, implementer, explorer), which local subscription CLI each uses, whether it is installed, and optionally the recent role conversation history on this thread.',
+      schema: {
+        includeHistory: z.boolean().optional().describe('include recent role-to-role exchanges on this thread'),
+      },
+      run: ({ includeHistory }: { includeHistory?: boolean }) => json(listRoles({ includeHistory }, thisRun())),
+    });
+
+    const roleDepth = Number(env().ZERO_ROLE_DEPTH ?? '0') || 0;
+    if (roleDepth < MAX_ROLE_DEPTH) {
+      tools.push({
+        name: 'ask_role',
+        description: 'Converse with another specialist role on this same thread and shared working folder, running on that role\'s configured local subscription (Claude Code, Antigravity, Devin, or Codex). Keeps each role\'s session and shared thread notes so agents can collaborate without creating extra threads. Read-only roles (architect, explorer) never edit files; implementer edits the same task branch directly.',
+        schema: {
+          role: z.enum(ROLE_IDS).describe('specialist role to talk to: architect, orchestrator, implementer, or explorer'),
+          message: z.string().min(1).describe('clear, self-contained request or follow-up message for this role'),
+          context: z.string().optional().describe('optional concise extra context (file paths, constraints, or decisions)'),
+          continueSession: z.boolean().optional().describe('continue this role\'s existing conversation on this thread (default true)'),
+          timeoutSeconds: z.number().int().min(10).max(600).optional().describe('maximum wait in seconds (default 300, max 600)'),
+        },
+        run: async (args: AskRoleInput) => json(await askRole(args, thisRun())),
+      });
+    }
+  }
 
   if (typeof requestCloudResource === 'function') tools.push({
     name: 'request_cloud_resource',

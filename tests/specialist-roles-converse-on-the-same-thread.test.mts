@@ -1,0 +1,393 @@
+// Specialist roles (architect, orchestrator, implementer, explorer) let one
+// thread converse across Claude Code, Antigravity, Devin, and Codex using each
+// provider's own subscription inside the same working folder. Measured live on
+// this Mac against `claude -p --output-format json`, `agy --output-format json -p=...`,
+// and `devin --process-model in-process --model swe-2-1-low -p`.
+
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { ChildProcess } from 'node:child_process';
+import {
+  MAX_ROLE_DEPTH,
+  ROLE_IDS,
+  defaultModelRoles,
+  formatConversationDigest,
+  normalizeModelRoles,
+  rolesBrief,
+} from '../shared/model-roles.mts';
+import {
+  askRole,
+  buildEngineCommand,
+  devinModelSlug,
+  findRoleBinary,
+  listRoles,
+  parseEngineOutput,
+  readRoleThread,
+  roleThreadPath,
+  roleWorkerEnv,
+  type SpawnSpecOptions,
+} from '../mcp/core/roles.mts';
+import { searchSettings } from '../renderer/src/settings-search.ts';
+import { storeRootEnv } from '../main/store/home.mts';
+
+interface FakeCall {
+  file: string;
+  args: string[];
+  opts: SpawnSpecOptions;
+  stdin: string;
+  promptFileContent?: string;
+}
+
+function makeFakeSpawn(handler: (call: FakeCall) => { stdout?: string; stderr?: string; code?: number; hang?: boolean }) {
+  const calls: FakeCall[] = [];
+  const spawnProcess = (file: string, args: string[], opts: SpawnSpecOptions): ChildProcess => {
+    const proc = new EventEmitter() as unknown as ChildProcess & {
+      stdout: EventEmitter;
+      stderr: EventEmitter;
+      stdin: { end: (text?: string) => void };
+      killed: boolean;
+      kill: (sig?: string) => boolean;
+    };
+    proc.stdout = new EventEmitter();
+    proc.stderr = new EventEmitter();
+    proc.killed = false;
+    const call: FakeCall = { file, args: [...args], opts, stdin: '' };
+    const pfIndex = args.indexOf('--prompt-file');
+    if (pfIndex >= 0 && args[pfIndex + 1] && fs.existsSync(args[pfIndex + 1])) {
+      call.promptFileContent = fs.readFileSync(args[pfIndex + 1], 'utf8');
+    }
+    proc.kill = () => {
+      proc.killed = true;
+      queueMicrotask(() => proc.emit('close', 143));
+      return true;
+    };
+    proc.stdin = {
+      end(text?: string) {
+        call.stdin = text ?? '';
+        calls.push(call);
+        const res = handler(call);
+        if (res.hang) return;
+        queueMicrotask(() => {
+          if (res.stdout) proc.stdout.emit('data', Buffer.from(res.stdout));
+          if (res.stderr) proc.stderr.emit('data', Buffer.from(res.stderr));
+          proc.emit('close', res.code ?? 0);
+        });
+      },
+    };
+    return proc as unknown as ChildProcess;
+  };
+  return { calls, spawnProcess };
+}
+
+describe('specialist roles converse on the same thread', () => {
+  let tmpDir: string;
+  let storeDir: string;
+  let workDir: string;
+  let baseEnv: NodeJS.ProcessEnv;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mercury-roles-test-'));
+    storeDir = path.join(tmpDir, 'store');
+    workDir = path.join(tmpDir, 'worktree');
+    fs.mkdirSync(path.join(storeDir, 'accounts', 'acc-1'), { recursive: true });
+    fs.mkdirSync(workDir, { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'zero.config.json'), JSON.stringify({
+      accountId: 'acc-1',
+      modelRoles: { ...defaultModelRoles(), enabled: true },
+      antigravityMode: 'full-access',
+      sessionArgs: ['--permission-mode', 'bypassPermissions'],
+      projectAccounts: { mercastation: '/custom/claude-profile' },
+    }, null, 2));
+    baseEnv = {
+      PATH: process.env.PATH,
+      STORE_HOME: storeDir,
+      STORE_ACCOUNT_ID: 'acc-1',
+      ZERO_APP_DIR: tmpDir,
+      ZERO_CWD: workDir,
+      ZERO_ITEM: 'w-test-thread',
+      ZERO_PRODUCT: 'mercastation',
+      ANTHROPIC_API_KEY: 'sk-ant-should-be-scrubbed',
+      OPENAI_API_KEY: 'sk-openai-should-be-scrubbed',
+      GEMINI_API_KEY: 'gm-should-be-scrubbed',
+      DEVIN_API_KEY: 'devin-should-be-scrubbed',
+      CLAUDECODE: '1',
+    };
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('defaults to Fable 5.2, Opus 5.5, Gemini 4 Neon, and SWE-2.1 and stays off until enabled', () => {
+    const defaults = defaultModelRoles();
+    expect(defaults.enabled).toBe(false);
+    expect(ROLE_IDS).toEqual(['architect', 'orchestrator', 'implementer', 'explorer']);
+    expect(defaults.roles.architect).toEqual({ engine: 'claude', model: 'fable', effort: 'high', enabled: true });
+    expect(defaults.roles.orchestrator).toEqual({ engine: 'claude', model: 'opus', effort: 'medium', enabled: true });
+    expect(defaults.roles.implementer).toEqual({ engine: 'antigravity', model: 'gemini-4-neon', effort: 'high', enabled: true });
+    expect(defaults.roles.explorer).toEqual({ engine: 'devin', model: 'swe-2-1', effort: 'medium', enabled: true });
+    expect(rolesBrief(defaults)).toBe('');
+
+    const on = { ...defaults, enabled: true };
+    const brief = rolesBrief(on);
+    expect(brief).toContain('ask_role');
+    expect(brief).toContain('Claude Code / fable');
+    expect(brief).toContain('Antigravity / gemini-4-neon');
+    expect(brief).toContain('Devin / swe-2-1');
+  });
+
+  it('normalizes invalid config entries safely back to defaults', () => {
+    const cleaned = normalizeModelRoles({
+      enabled: true,
+      roles: {
+        explorer: { engine: 'unknown-engine', model: 'bad model with spaces', effort: 'bogus', enabled: true },
+        implementer: { engine: 'antigravity', model: 'gemini-4-carbon', effort: 'low', enabled: false },
+      },
+    });
+    expect(cleaned.enabled).toBe(true);
+    expect(cleaned.roles.explorer).toEqual({ engine: 'devin', model: 'swe-2-1', effort: 'medium', enabled: true });
+    expect(cleaned.roles.implementer).toEqual({ engine: 'antigravity', model: 'gemini-4-carbon', effort: 'low', enabled: false });
+  });
+
+  it('scrubs every provider API key and routes Claude to the project subscription folder', () => {
+    const cfg = {
+      modelRoles: { ...defaultModelRoles(), enabled: true },
+      projectAccounts: { mercastation: '/custom/claude-profile' },
+    };
+    const env = roleWorkerEnv('claude', cfg, baseEnv, { role: 'architect', depth: 1, product: 'mercastation' });
+    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(env.OPENAI_API_KEY).toBeUndefined();
+    expect(env.GEMINI_API_KEY).toBeUndefined();
+    expect(env.DEVIN_API_KEY).toBeUndefined();
+    expect(env.CLAUDECODE).toBeUndefined();
+    expect(env.CLAUDE_CONFIG_DIR).toBe('/custom/claude-profile');
+    expect(env.ZERO_ROLE_DEPTH).toBe('1');
+    expect(env.ZERO_ROLE_NAME).toBe('architect');
+  });
+
+  it('builds read-only flags for architect/explorer and write flags for implementer across engines', () => {
+    const cfg = {
+      modelRoles: { ...defaultModelRoles(), enabled: true },
+      antigravityMode: 'full-access',
+      sessionArgs: ['--permission-mode', 'bypassPermissions'],
+    };
+
+    const arch = buildEngineCommand('claude', cfg.modelRoles.roles.architect, {
+      role: 'architect',
+      systemPrompt: 'sys',
+      prompt: 'design it',
+      resumeSessionId: 'sess-1',
+      config: cfg,
+    });
+    expect(arch.args).toContain('--permission-mode');
+    expect(arch.args).toContain('plan');
+    expect(arch.args).toContain('--disallowedTools');
+    expect(arch.args).toContain('--resume');
+    expect(arch.args).toContain('sess-1');
+    expect(arch.stdinText).toBe('design it');
+
+    const impl = buildEngineCommand('antigravity', cfg.modelRoles.roles.implementer, {
+      role: 'implementer',
+      systemPrompt: 'sys',
+      prompt: 'code it',
+      resumeSessionId: null,
+      config: cfg,
+    });
+    expect(impl.args).toContain('--output-format');
+    expect(impl.args).toContain('json');
+    expect(impl.args).toContain('--model');
+    expect(impl.args).toContain('gemini-4-neon');
+    expect(impl.args).toContain('--dangerously-skip-permissions');
+    expect(impl.args.some((a) => a.startsWith('-p=') && a.includes('code it'))).toBe(true);
+
+    const expl = buildEngineCommand('devin', cfg.modelRoles.roles.explorer, {
+      role: 'explorer',
+      systemPrompt: 'sys',
+      prompt: 'find files',
+      resumeSessionId: null,
+      config: cfg,
+    });
+    expect(expl.args).toContain('--process-model');
+    expect(expl.args).toContain('in-process');
+    expect(expl.args).toContain('swe-2-1-medium');
+    expect(expl.args).toContain('auto');
+    expect(expl.tempFiles).toHaveLength(1);
+    for (const f of expl.tempFiles) fs.rmSync(f, { force: true });
+
+    expect(devinModelSlug('swe-2-1', 'low')).toBe('swe-2-1-low');
+    expect(devinModelSlug('swe-2-1-high', 'low')).toBe('swe-2-1-high');
+  });
+
+  it('parses Claude JSON, Antigravity JSON, and Devin plain output cleanly', () => {
+    const claude = parseEngineOutput('claude', JSON.stringify({
+      type: 'result',
+      result: 'Use a thin adapter.',
+      session_id: 'c-123',
+      is_error: false,
+      usage: { input_tokens: 10 },
+    }), '', 0);
+    expect(claude).toEqual({ reply: 'Use a thin adapter.', sessionId: 'c-123', isError: false, usage: { input_tokens: 10 } });
+
+    const agy = parseEngineOutput('antigravity', JSON.stringify({
+      conversation_id: 'ag-456',
+      status: 'SUCCESS',
+      response: 'Implemented file.ts\n',
+      usage: { total_tokens: 42 },
+    }), '', 0);
+    expect(agy).toEqual({ reply: 'Implemented file.ts', sessionId: 'ag-456', isError: false, usage: { total_tokens: 42 } });
+
+    const devin = parseEngineOutput('devin', '\x1b[32mFound 3 matches in main/foo.mts\x1b[0m\n', '', 0);
+    expect(devin).toEqual({ reply: 'Found 3 matches in main/foo.mts', sessionId: null, isError: false, usage: null });
+  });
+
+  it('lets explorer, architect, and implementer converse in one thread, sharing worktree and resuming sessions', async () => {
+    const { calls, spawnProcess } = makeFakeSpawn((call) => {
+      if (call.file === '/fake/devin') {
+        return { stdout: 'Found auth logic in src/auth.ts:12-40' };
+      }
+      if (call.file === '/fake/claude') {
+        return { stdout: JSON.stringify({ type: 'result', result: 'Split token check into verifyToken()', session_id: 'claude-arch-1', is_error: false }) };
+      }
+      if (call.file === '/fake/agy') {
+        const resuming = call.args.includes('--resume');
+        return {
+          stdout: JSON.stringify({
+            conversation_id: 'agy-impl-1',
+            status: 'SUCCESS',
+            response: resuming ? 'Added edge-case test too.' : 'Wrote verifyToken() in src/auth.ts.',
+          }),
+        };
+      }
+      return { stderr: 'unexpected binary', code: 1 };
+    });
+
+    const findBin = (engine: string) => ({ claude: '/fake/claude', antigravity: '/fake/agy', devin: '/fake/devin', codex: '/fake/codex' }[engine] ?? null);
+    let tick = 1000;
+    const ctx = { env: baseEnv, spawnProcess, findBin, now: () => (tick += 100) };
+
+    const r1 = await askRole({ role: 'explorer', message: 'Where is auth handled?' }, ctx);
+    expect(r1.engine).toBe('devin');
+    expect(r1.reply).toContain('src/auth.ts:12-40');
+
+    const r2 = await askRole({ role: 'architect', message: 'Design the refactor for auth.' }, ctx);
+    expect(r2.engine).toBe('claude');
+    expect(r2.sessionId).toBe('claude-arch-1');
+    // Architect receives Explorer's finding from the shared thread log.
+    expect(calls[1].stdin).toContain('src/auth.ts:12-40');
+    expect(calls[1].opts.cwd).toBe(workDir);
+
+    const r3 = await askRole({ role: 'implementer', message: 'Apply the refactor in src/auth.ts.' }, ctx);
+    expect(r3.engine).toBe('antigravity');
+    expect(r3.resumed).toBe(false);
+    expect(r3.sessionId).toBe('agy-impl-1');
+    expect(calls[2].args.find((a) => a.startsWith('-p='))).toContain('verifyToken()');
+
+    // Follow-up to implementer resumes its native Antigravity conversation ID.
+    const r4 = await askRole({ role: 'implementer', message: 'Now add an edge-case test.' }, ctx);
+    expect(r4.resumed).toBe(true);
+    expect(calls[3].args).toContain('--resume');
+    expect(calls[3].args).toContain('agy-impl-1');
+    expect(r4.reply).toBe('Added edge-case test too.');
+
+    // Shared conversation log holds all 4 turns.
+    const history = readRoleThread(roleThreadPath('w-test-thread', baseEnv));
+    expect(history).toHaveLength(4);
+    expect(history.map((h) => h.toRole)).toEqual(['explorer', 'architect', 'implementer', 'implementer']);
+
+    const listed = listRoles({ includeHistory: true }, ctx);
+    expect(listed.enabled).toBe(true);
+    expect(listed.history).toHaveLength(4);
+    expect(listed.roles.every((r) => r.available)).toBe(true);
+  });
+
+  it('retries fresh with full digest if a native session resume fails', async () => {
+    let agyAttempts = 0;
+    const { calls, spawnProcess } = makeFakeSpawn((call) => {
+      agyAttempts += 1;
+      if (agyAttempts === 1) {
+        return { stdout: JSON.stringify({ conversation_id: 'stale-id', status: 'SUCCESS', response: 'First reply.' }) };
+      }
+      if (call.args.includes('--resume')) {
+        return { stderr: 'conversation expired', code: 1 };
+      }
+      return { stdout: JSON.stringify({ conversation_id: 'fresh-id', status: 'SUCCESS', response: 'Recovered reply.' }) };
+    });
+
+    const ctx = { env: baseEnv, spawnProcess, findBin: () => '/fake/agy' };
+    await askRole({ role: 'implementer', message: 'Step 1' }, ctx);
+    const second = await askRole({ role: 'implementer', message: 'Step 2' }, ctx);
+
+    expect(second.resumed).toBe(false);
+    expect(second.sessionId).toBe('fresh-id');
+    expect(second.reply).toBe('Recovered reply.');
+    expect(calls).toHaveLength(3);
+    expect(calls[2].args).not.toContain('--resume');
+    expect(calls[2].args.find((a) => a.startsWith('-p='))).toContain('First reply.');
+  });
+
+  it('blocks recursion past MAX_ROLE_DEPTH, self-delegation, disabled roles, and missing binaries', async () => {
+    const deepEnv = { ...baseEnv, ZERO_ROLE_DEPTH: String(MAX_ROLE_DEPTH) };
+    await expect(askRole({ role: 'explorer', message: 'loop?' }, { env: deepEnv })).rejects.toThrow(/depth limit/i);
+
+    const selfEnv = { ...baseEnv, ZERO_ROLE_DEPTH: '1', ZERO_ROLE_NAME: 'architect' };
+    await expect(askRole({ role: 'architect', message: 'ask myself' }, { env: selfEnv })).rejects.toThrow(/cannot delegate to itself/i);
+
+    await expect(askRole({ role: 'explorer', message: 'where is bin' }, { env: baseEnv, findBin: () => null })).rejects.toThrow(/not installed/i);
+
+    expect(findRoleBinary('devin', { modelRoles: defaultModelRoles() }, { PATH: '/none' }, { home: '/none', exists: (p) => p === '/opt/homebrew/bin/devin' })).toBe('/opt/homebrew/bin/devin');
+  });
+
+  it('exposes list_roles and ask_role in MCP tools locally and hides ask_role at max depth or in cloud', async () => {
+    const { buildTools } = await import('../mcp/tools.mts');
+    const rootVars = storeRootEnv(storeDir);
+    const saved = new Map<string, string | undefined>();
+    const setEnv = (k: string, v: string | undefined) => {
+      if (!saved.has(k)) saved.set(k, process.env[k]);
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    };
+    for (const [k, v] of Object.entries(rootVars)) setEnv(k, v);
+    setEnv('STORE_ACCOUNT_ID', 'acc-1');
+    try {
+      setEnv('ZERO_ROLE_DEPTH', undefined);
+      const local = buildTools({ holder: 't-local', ownItem: 'w-test-thread' });
+      const localNames = local.tools.map((t) => t.name);
+      expect(localNames).toContain('list_roles');
+      expect(localNames).toContain('ask_role');
+      local.claims._stop();
+
+      setEnv('ZERO_ROLE_DEPTH', String(MAX_ROLE_DEPTH));
+      const deep = buildTools({ holder: 't-deep', ownItem: 'w-test-thread' });
+      const deepNames = deep.tools.map((t) => t.name);
+      expect(deepNames).toContain('list_roles');
+      expect(deepNames).not.toContain('ask_role');
+      deep.claims._stop();
+
+      setEnv('ZERO_ROLE_DEPTH', undefined);
+      const cloud = buildTools({ holder: 't-cloud', ownItem: 'w-test-thread', requestCloudResource: () => null });
+      const cloudNames = cloud.tools.map((t) => t.name);
+      expect(cloudNames).not.toContain('ask_role');
+      cloud.claims._stop();
+    } finally {
+      for (const [k, v] of saved) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+
+  it('keeps conversation digest bounded and searchable in Settings', () => {
+    const digest = formatConversationDigest([
+      { ts: 1, fromRole: 'orchestrator', toRole: 'explorer', engine: 'devin', model: 'swe-2-1', effort: 'medium', message: 'm1', reply: 'a'.repeat(400), durationMs: 10 },
+      { ts: 2, fromRole: 'orchestrator', toRole: 'architect', engine: 'claude', model: 'fable', effort: 'high', message: 'm2', reply: 'b'.repeat(400), durationMs: 10 },
+    ], 600);
+    expect(digest).toContain('architect');
+    expect(digest.length).toBeLessThan(800);
+
+    const hits = searchSettings('model roles', { pages: ['running'] });
+    expect(hits.some((h) => h.page === 'running' && h.anchor === 'model-roles')).toBe(true);
+  });
+});

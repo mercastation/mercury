@@ -72,6 +72,7 @@ import { SETTINGS_TERMINAL } from '../../../shared/settings-terminal.mts';
 import { IPHONE_APP_URL } from '../../../shared/phone-app.mts';
 import QRCode from 'qrcode';
 import { TaskTerminal } from './TaskTerminal';
+import { ModelRolesRows } from './ModelRoles';
 import { ProjectsPage } from './ProjectsPage';
 import { ProjectBrowserRows } from './ProjectBrowser';
 import { pagesOn, searchSettings, SETTINGS_PAGES, type SettingsHit, type SettingsPageId } from '../settings-search';
@@ -2852,6 +2853,13 @@ export function Settings({ look, onSetLook, onSkyTheme, tune, onSetTune, onReset
                   <button type="button" className="set-ghost" onClick={() => setWorkspace('agentsFeltSlow', true)}>Tell it</button>
                 </Row>
               )}
+            </Group>
+            <Group id="model-roles" label="Model roles">
+              <ModelRolesRows
+                value={w.modelRoles}
+                available={w.roleEnginesAvailable}
+                onSave={(next) => setWorkspace('modelRoles', next)}
+              />
             </Group>
             {/* THE USER'S OWN CLAUDE CODE, the sessions Agentbox did not start.
                 They are rows in the Inbox and in no other list since

@@ -48,6 +48,8 @@ import { forgetCodexBin, INSTALL_URL as CODEX_INSTALL_URL } from './codex-bin.mt
 import { cleanSites, siteOf, sitesOfProject } from '../shared/project-browser.mts';
 import { projectSitesChanged } from './project-browser/app.mts';
 import { filesSettingsOf, OFF_AFTER_DAYS } from './files-cloud.mts';
+import { normalizeModelRoles, ROLE_ENGINES, type RoleEngine } from '../shared/model-roles.mts';
+import { findRoleBinary } from '../mcp/core/roles.mts';
 
 export interface SettingsConfig {
   home?: string;
@@ -106,6 +108,8 @@ export interface SettingsConfig {
   posthogKey?: unknown;
   posthogHost?: string;
   alphaTeammates?: unknown;
+  modelRoles?: unknown;
+  devinBin?: string | null;
   [key: string]: unknown;
 }
 
@@ -892,6 +896,17 @@ export function readSettings({ config, supervisor, store, onTeam }: SettingsDeps
       // ADHD mode: whether the ADHD rules ride under hers (w-5737fe67cf). Off
       // unless she turned it on, so only `true` means on.
       adhdMode: config.adhdMode === true,
+      modelRoles: normalizeModelRoles(config.modelRoles),
+      roleEnginesAvailable: (() => {
+        const roleCfg = {
+          modelRoles: normalizeModelRoles(config.modelRoles),
+          claudeBin: config.claudeBin ?? null,
+          antigravityBin: config.antigravityBin ?? null,
+          devinBin: typeof config.devinBin === 'string' ? config.devinBin : null,
+          codexBin: config.codexBin ?? null,
+        };
+        return Object.fromEntries(ROLE_ENGINES.map((id) => [id, !!findRoleBinary(id, roleCfg)])) as Record<RoleEngine, boolean>;
+      })(),
       importNew: config.importNew === true,
       alpha: alphaFeatures(config, { onTeam: onTeam?.() ?? false }),
       // The corner tag over other apps (w-dafae58a23). On unless she turned it
@@ -1593,6 +1608,9 @@ export function setWorkspaceSetting({ config, supervisor, store }: SettingsDeps,
     case 'antigravityMode':
       if (!isAntigravityMode(value)) throw new Error(`unknown antigravity mode: ${value}`);
       saveConfig(config, { antigravityMode: value });
+      break;
+    case 'modelRoles':
+      saveConfig(config, { modelRoles: normalizeModelRoles(value) });
       break;
     // WHICH CODING AGENT PICKS A TASK UP when the task itself says nothing.
     // Refused rather than coerced if it is not one of the engines, for the same
