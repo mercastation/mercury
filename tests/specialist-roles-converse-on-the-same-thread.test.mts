@@ -19,6 +19,7 @@ import {
   rolesBrief,
 } from '../shared/model-roles.mts';
 import {
+  acquireWriteLock,
   askRole,
   buildEngineCommand,
   devinModelSlug,
@@ -26,10 +27,13 @@ import {
   listRoles,
   parseEngineOutput,
   readRoleThread,
+  readRoleThreadSnapshot,
   roleThreadPath,
   roleWorkerEnv,
+  writeLockPath,
   type SpawnSpecOptions,
 } from '../mcp/core/roles.mts';
+import { REQUEST_CHANNELS } from '../shared/bridge-map.mts';
 import { searchSettings } from '../renderer/src/settings-search.ts';
 import { storeRootEnv } from '../main/store/home.mts';
 
@@ -389,5 +393,95 @@ describe('specialist roles converse on the same thread', () => {
 
     const hits = searchSettings('model roles', { pages: ['running'] });
     expect(hits.some((h) => h.page === 'running' && h.anchor === 'model-roles')).toBe(true);
+    expect(REQUEST_CHANNELS.roleThread).toBe('zero:role-thread');
+  });
+
+  it('caps oversized specialist replies and saves the full output to an artifact file', async () => {
+    const huge = `HEAD_MARKER ${'x'.repeat(2500)} TAIL_MARKER`;
+    const { spawnProcess } = makeFakeSpawn(() => ({ stdout: huge }));
+    const res = await askRole(
+      { role: 'explorer', message: 'Dump everything' },
+      { env: baseEnv, spawnProcess, findBin: () => '/fake/devin', replyCap: 700 },
+    );
+    expect(res.truncated).toBe(true);
+    expect(res.fullChars).toBe(huge.length);
+    expect(res.artifactPath).toBeTruthy();
+    expect(fs.existsSync(res.artifactPath!)).toBe(true);
+    expect(fs.readFileSync(res.artifactPath!, 'utf8')).toBe(huge);
+    expect(res.reply.length).toBeLessThanOrEqual(720);
+    expect(res.reply).toContain('HEAD_MARKER');
+    expect(res.reply).toContain('TAIL_MARKER');
+    expect(res.reply).toContain(res.artifactPath!);
+  });
+
+  it('automatically captures changedFiles and git diff --stat for write roles only', async () => {
+    let gitCalls = 0;
+    const runGit = async (args: string[]) => {
+      gitCalls += 1;
+      if (args[0] === 'status') {
+        return gitCalls === 1 ? '' : ' M src/auth.ts\n?? src/auth.test.ts\n';
+      }
+      if (args[0] === 'diff') {
+        return ' src/auth.ts | 14 +++++++-------\n 1 file changed, 7 insertions(+), 7 deletions(-)\n';
+      }
+      return '';
+    };
+    const { spawnProcess } = makeFakeSpawn(() => ({
+      stdout: JSON.stringify({ conversation_id: 'ag-diff', status: 'SUCCESS', response: 'Updated auth.', usage: { total_tokens: 320 } }),
+    }));
+    const impl = await askRole(
+      { role: 'implementer', message: 'Refactor auth' },
+      { env: baseEnv, spawnProcess, findBin: () => '/fake/agy', runGit },
+    );
+    expect(impl.changedFiles).toEqual(['src/auth.test.ts', 'src/auth.ts']);
+    expect(impl.diffStat).toContain('src/auth.ts | 14');
+
+    const beforeExplorerCalls = gitCalls;
+    await askRole(
+      { role: 'explorer', message: 'Just search' },
+      { env: baseEnv, spawnProcess: makeFakeSpawn(() => ({ stdout: 'Found it' })).spawnProcess, findBin: () => '/fake/devin', runGit },
+    );
+    expect(gitCalls).toBe(beforeExplorerCalls);
+
+    const snap = readRoleThreadSnapshot('w-test-thread', baseEnv);
+    expect(snap.active).toEqual([]);
+    expect(snap.totals.exchanges).toBe(2);
+    expect(snap.totals.totalTokens).toBe(320);
+    expect(snap.totals.changedFiles).toEqual(['src/auth.test.ts', 'src/auth.ts']);
+    expect(snap.totals.byRole).toEqual({ implementer: 1, explorer: 1 });
+  });
+
+  it('serializes write roles with a folder lock, reclaims stale locks, and tracks live active calls', async () => {
+    const threadFile = roleThreadPath('w-test-thread', baseEnv);
+    const lockFile = writeLockPath(threadFile, workDir);
+
+    // Live lock blocks a second write role when waitMs is 0.
+    const release = await acquireWriteLock(lockFile, { pid: process.pid, role: 'implementer', itemId: 'w-test-thread', ts: Date.now() });
+    try {
+      await expect(askRole(
+        { role: 'implementer', message: 'Concurrent edit' },
+        { env: baseEnv, findBin: () => '/fake/agy', lockWaitMs: 0, spawnProcess: makeFakeSpawn(() => ({ stdout: '{}' })).spawnProcess },
+      )).rejects.toThrow(/locked by "implementer"/i);
+
+      // Read-only explorer still succeeds while a write lock is held.
+      let sawActiveDuringRun = false;
+      const { spawnProcess } = makeFakeSpawn(() => {
+        const snap = readRoleThreadSnapshot('w-test-thread', baseEnv);
+        sawActiveDuringRun = snap.active.some((a) => a.toRole === 'explorer');
+        return { stdout: 'Parallel read ok' };
+      });
+      const expl = await askRole({ role: 'explorer', message: 'Read while locked' }, { env: baseEnv, findBin: () => '/fake/devin', spawnProcess });
+      expect(expl.reply).toBe('Parallel read ok');
+      expect(sawActiveDuringRun).toBe(true);
+    } finally {
+      release();
+    }
+
+    // Stale lock from a dead PID is reclaimed cleanly.
+    fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+    fs.writeFileSync(lockFile, JSON.stringify({ pid: 999_999_999, role: 'implementer', itemId: 'old', ts: 1 }), 'utf8');
+    const reclaimed = await acquireWriteLock(lockFile, { pid: process.pid, role: 'implementer', itemId: 'w-test-thread', ts: Date.now() }, { waitMs: 50 });
+    reclaimed();
+    expect(fs.existsSync(lockFile)).toBe(false);
   });
 });

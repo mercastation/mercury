@@ -7,6 +7,7 @@ import {updateFixture} from './agent-update-fixture';
 import type { AppsThatOpen, BringInResult, Person, PictureIn, TeamBillingDetails } from './types';
 import type { AccountUsageReading, AgentConversation, AgentUpdate, AgentUpdateAction, ArtifactMark, BranchList, ConnectAnswer, ConnectAsk, ConnectionsList, ConnectionTile, CopyAct, CloudPlan, AnswerMode, CodexModeId, DemoOpened, FileFolderAct, FolderListing,FreshUser, PermissionMode, PhoneLink, PhoneRoute, ProductDashboard, ProjectBrowser, ProjectSettings, RepeatRule, RepeatShape, RoomsResult, Settings, Snapshot, TeammatesResult, TeamCallResult, TeammateThreadWork, TerminalAction, TerminalAnswer, TerminalAsk, FoundInThreads, FileElsewhere, FileLine, FilesPlaceList, FilesPlaceView, FilesUploaded, FilesTrashed, FilesCloudStatus, TeamMessageFile, ThreadEditPatch, LiveRoomTicket, UpdateState, Usage, UsageLimit, WorkItem, WorkspaceSettings } from './types';
 import type { LedgerLine } from './thread-history';
+import type { RoleThreadSnapshot } from '../../shared/model-roles.mts';
 import type { MeetingState } from './meeting-card';
 import type { NotePlace } from '../../shared/artifact-marks.mts';
 import type { AgentFile as AgentFileRow } from './onboarding';
@@ -1022,6 +1023,14 @@ export const api = {
     const zero = window.zero;
     if (!zero?.itemHistory) return { ok: false, lines: [], error: `quit and reopen ${NAME} to see this` };
     return zero.itemHistory(p);
+  },
+
+  async roleThread(p: { id: string }): Promise<RoleThreadSnapshot> {
+    const empty: RoleThreadSnapshot = { exchanges: [], active: [], totals: { exchanges: 0, durationMs: 0, byRole: {}, totalTokens: 0, changedFiles: [] } };
+    if (useFixtures) return empty;
+    const zero = window.zero;
+    if (!zero?.roleThread) return empty;
+    return (await zero.roleThread(p)) ?? empty;
   },
 
   async dashboard(slug: string): Promise<ProductDashboard | null> {

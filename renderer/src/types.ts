@@ -2,7 +2,7 @@
 // shared/work-items.mts; these are just the shapes that cross the bridge.
 
 import type { Engine } from '../../shared/engines.mts';
-import type { ModelRolesConfig, RoleEngine } from '../../shared/model-roles.mts';
+import type { ModelRolesConfig, RoleEngine, RoleThreadSnapshot } from '../../shared/model-roles.mts';
 import type { AgentVoice } from '../../shared/agent-voice.mts';
 import type { CarryState } from '../../shared/carried-files.mts';
 import type { FileLinkAsk, FileLinkState, LinkAccess, LinkCan, LinkComment, LinkPerson, PublicLink } from './api';
@@ -2114,6 +2114,7 @@ declare global {
       phoneLink?(p:{ action: 'status' | 'on' | 'off' | 'reset' | 'via' | 'stop-alerts'; via?: PhoneRoute; device?: string }): Promise<PhoneLink>;
       sessionTrace?(p: { product: string; id: string; whole?: boolean; have?: Record<string, string> }): Promise<{ sessions: Array<{ startedAt: number; text: string }> }>;
       itemHistory?(p: { product: string; id: string; before?: number }): Promise<{ ok: boolean; lines: LedgerLine[]; error?: string }>;
+      roleThread?(p: { id: string }): Promise<RoleThreadSnapshot>;
       // `mode`: 'resolve' finds the file without opening it, 'source' opens it in the editor,
       // 'reveal' shows it in Finder. `app` is one `openWith` listed for the file.
       openArtifact?(p: { product: string; src: string; mode?: string; thread?: string; app?: string }): Promise<OpenedFile>;

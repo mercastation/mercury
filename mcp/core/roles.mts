@@ -8,24 +8,30 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
+import { execFile as nodeExecFile, spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import { resolveAccount } from './account.mts';
 import { pathDirs, sharedBinDirs } from '../../main/engine-bin.mts';
 import { readEnv } from '../../shared/product-name.mjs';
 import {
+  DIFF_STAT_CHAR_CAP,
+  DIRECT_REPLY_CHAR_CAP,
   MAX_ROLE_DEPTH,
   ROLE_IDS,
   ROLE_SPECS,
+  boundDirectReply,
+  extractTokenCount,
   formatConversationDigest,
   isRoleId,
   normalizeModelRoles,
   roleEngineLabel,
   specialistSystemPrompt,
+  type ActiveRoleCall,
   type ModelRolesConfig,
   type RoleAssignment,
   type RoleEngine,
   type RoleExchangeSummary,
   type RoleId,
+  type RoleThreadSnapshot,
 } from '../../shared/model-roles.mts';
 
 export interface RoleRunContext {
@@ -35,6 +41,9 @@ export interface RoleRunContext {
   now?: () => number;
   spawnProcess?: (file: string, args: string[], opts: SpawnSpecOptions) => ChildProcess;
   findBin?: (engine: RoleEngine, config: WorkspaceRoleConfig, env: NodeJS.ProcessEnv) => string | null;
+  runGit?: (args: string[], cwd: string) => Promise<string | null>;
+  replyCap?: number;
+  lockWaitMs?: number;
 }
 
 export interface SpawnSpecOptions {
@@ -84,6 +93,11 @@ export interface AskRoleResult {
   resumed: boolean;
   durationMs: number;
   exchangeId: string;
+  truncated?: boolean;
+  artifactPath?: string;
+  fullChars?: number;
+  changedFiles?: string[];
+  diffStat?: string;
   usage?: Record<string, unknown> | null;
 }
 
@@ -92,6 +106,9 @@ const MAX_TIMEOUT_MS = 10 * 60_000;
 const MIN_TIMEOUT_MS = 10_000;
 const KILL_GRACE_MS = 3_000;
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
+const DEFAULT_LOCK_WAIT_MS = 30_000;
+const STALE_LOCK_MS = 15 * 60_000;
+const GIT_TIMEOUT_MS = 5_000;
 
 // Scrub every provider API key so specialists always bill the person's own
 // subscription, matching docs/harnesses.md.
@@ -115,11 +132,22 @@ const SCRUB_PATTERNS = [
 ];
 
 const activeChildren = new Set<ChildProcess>();
+const heldLocks = new Set<string>();
+const heldActiveFiles = new Map<string, Set<string>>();
+
 function stopActiveRoleChildren(): void {
   for (const child of activeChildren) {
     try { child.kill('SIGTERM'); } catch { /* already gone */ }
   }
   activeChildren.clear();
+  for (const lockFile of heldLocks) {
+    try { fs.rmSync(lockFile, { force: true }); } catch { /* already gone */ }
+  }
+  heldLocks.clear();
+  for (const [activeFile, ids] of heldActiveFiles) {
+    for (const id of ids) clearActiveRoleCall(activeFile, id);
+  }
+  heldActiveFiles.clear();
 }
 process.once('exit', stopActiveRoleChildren);
 
@@ -272,6 +300,194 @@ export function lastSessionForRole(records: readonly RoleExchangeRecord[], role:
     }
   }
   return null;
+}
+
+/* ------------------ active calls, artifacts, write locks ------------------ */
+
+function pidIsAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+export function roleActivePath(threadFile: string): string {
+  return threadFile.replace(/\.jsonl$/, '.active.json');
+}
+
+export function readActiveRoleCalls(activeFile: string): ActiveRoleCall[] {
+  let raw = '';
+  try { raw = fs.readFileSync(activeFile, 'utf8'); } catch { return []; }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((entry): entry is ActiveRoleCall => (
+      !!entry && typeof entry === 'object'
+      && typeof (entry as ActiveRoleCall).id === 'string'
+      && pidIsAlive((entry as ActiveRoleCall).pid)
+    ));
+  } catch {
+    return [];
+  }
+}
+
+function writeActiveRoleCall(activeFile: string, call: ActiveRoleCall): void {
+  try {
+    fs.mkdirSync(path.dirname(activeFile), { recursive: true });
+    const current = readActiveRoleCalls(activeFile).filter((c) => c.id !== call.id);
+    current.push(call);
+    fs.writeFileSync(activeFile, JSON.stringify(current), 'utf8');
+    const set = heldActiveFiles.get(activeFile) ?? new Set<string>();
+    set.add(call.id);
+    heldActiveFiles.set(activeFile, set);
+  } catch { /* live visibility is best-effort */ }
+}
+
+function clearActiveRoleCall(activeFile: string, callId: string): void {
+  try {
+    const next = readActiveRoleCalls(activeFile).filter((c) => c.id !== callId);
+    if (next.length === 0) fs.rmSync(activeFile, { force: true });
+    else fs.writeFileSync(activeFile, JSON.stringify(next), 'utf8');
+    heldActiveFiles.get(activeFile)?.delete(callId);
+  } catch { /* already gone */ }
+}
+
+export function saveRoleArtifact(threadFile: string, exchangeId: string, role: RoleId, fullReply: string): string {
+  const dir = threadFile.replace(/\.jsonl$/, '-artifacts');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${safeId(exchangeId)}-${role}.md`);
+  fs.writeFileSync(file, fullReply, 'utf8');
+  return file;
+}
+
+export function writeLockPath(threadFile: string, cwd: string): string {
+  const hash = crypto.createHash('sha1').update(path.resolve(cwd)).digest('hex').slice(0, 16);
+  return path.join(path.dirname(threadFile), '.locks', `${hash}.lock`);
+}
+
+interface LockInfo { pid: number; role: RoleId; itemId: string | null; ts: number }
+
+function readLockInfo(lockFile: string): LockInfo | null {
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+    if (parsed && typeof parsed === 'object' && typeof (parsed as LockInfo).pid === 'number') {
+      return parsed as LockInfo;
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
+export async function acquireWriteLock(
+  lockFile: string,
+  info: LockInfo,
+  { waitMs = DEFAULT_LOCK_WAIT_MS, now = () => Date.now() }: { waitMs?: number; now?: () => number } = {},
+): Promise<() => void> {
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+  const deadline = now() + Math.max(0, waitMs);
+  while (true) {
+    try {
+      const fd = fs.openSync(lockFile, 'wx');
+      try { fs.writeFileSync(fd, JSON.stringify(info), 'utf8'); } finally { fs.closeSync(fd); }
+      heldLocks.add(lockFile);
+      return () => {
+        heldLocks.delete(lockFile);
+        try { fs.rmSync(lockFile, { force: true }); } catch { /* already removed */ }
+      };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      const existing = readLockInfo(lockFile);
+      const stale = !existing || !pidIsAlive(existing.pid) || (now() - existing.ts > STALE_LOCK_MS);
+      if (stale) {
+        try { fs.rmSync(lockFile, { force: true }); } catch { /* race lost */ }
+        continue;
+      }
+      if (now() >= deadline) {
+        throw new Error(`Shared working folder is locked by "${existing.role}" (pid ${existing.pid}). Wait for it to finish before starting another write role.`);
+      }
+      await new Promise((r) => setTimeout(r, 80));
+    }
+  }
+}
+
+/* -------------------------- automatic git diff ---------------------------- */
+
+function defaultRunGit(args: string[], cwd: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    nodeExecFile('git', args, { cwd, timeout: GIT_TIMEOUT_MS, windowsHide: true, maxBuffer: 512 * 1024 }, (err, stdout) => {
+      if (err) resolve(null);
+      else resolve(String(stdout ?? ''));
+    });
+  });
+}
+
+function parsePorcelainPaths(output: string | null): Map<string, string> {
+  const entries = new Map<string, string>();
+  if (!output) return entries;
+  for (const line of output.split('\n')) {
+    if (line.length < 4) continue;
+    const status = line.slice(0, 2);
+    const rawPath = line.slice(3).trim();
+    const renamed = rawPath.includes(' -> ') ? rawPath.split(' -> ').at(-1)!.trim() : rawPath;
+    if (renamed) entries.set(renamed, status);
+  }
+  return entries;
+}
+
+async function captureGitDelta(
+  beforeStatus: string | null,
+  cwd: string,
+  runGit: (args: string[], cwd: string) => Promise<string | null>,
+): Promise<{ changedFiles: string[]; diffStat: string | null }> {
+  const afterStatus = await runGit(['status', '--porcelain'], cwd);
+  if (afterStatus === null) return { changedFiles: [], diffStat: null };
+  const before = parsePorcelainPaths(beforeStatus);
+  const after = parsePorcelainPaths(afterStatus);
+  const changed = new Set<string>();
+  for (const [file, status] of after) {
+    if (before.get(file) !== status) changed.add(file);
+  }
+  for (const file of before.keys()) {
+    if (!after.has(file)) changed.add(file);
+  }
+  // If already-dirty files were edited further, include all currently modified files.
+  const filesToReport = changed.size > 0 ? [...changed] : [...after.keys()];
+  const rawStat = await runGit(['diff', '--stat'], cwd);
+  const trimmedStat = rawStat ? rawStat.trim() : '';
+  const diffStat = trimmedStat
+    ? (trimmedStat.length > DIFF_STAT_CHAR_CAP ? `${trimmedStat.slice(0, DIFF_STAT_CHAR_CAP - 1)}…` : trimmedStat)
+    : null;
+  return { changedFiles: filesToReport.sort(), diffStat };
+}
+
+/** Snapshot used by the thread UI to show live calls, timeline, and role metrics. */
+export function readRoleThreadSnapshot(itemId: string, env: NodeJS.ProcessEnv = process.env): RoleThreadSnapshot {
+  const threadFile = roleThreadPath(itemId, env);
+  const exchanges = readRoleThread(threadFile);
+  const active = readActiveRoleCalls(roleActivePath(threadFile));
+  const byRole: Partial<Record<RoleId, number>> = {};
+  const changed = new Set<string>();
+  let durationMs = 0;
+  let totalTokens = 0;
+  for (const ex of exchanges) {
+    byRole[ex.toRole] = (byRole[ex.toRole] ?? 0) + 1;
+    durationMs += ex.durationMs || 0;
+    totalTokens += extractTokenCount(ex.usage);
+    for (const f of ex.changedFiles ?? []) changed.add(f);
+  }
+  return {
+    exchanges,
+    active,
+    totals: {
+      exchanges: exchanges.length,
+      durationMs,
+      byRole,
+      totalTokens,
+      changedFiles: [...changed].sort(),
+    },
+  };
 }
 
 /* --------------------- engine command & output helpers -------------------- */
@@ -605,72 +821,123 @@ export async function askRole(input: AskRoleInput, ctx: RoleRunContext = {}): Pr
     Math.max(MIN_TIMEOUT_MS, typeof input.timeoutSeconds === 'number' && Number.isFinite(input.timeoutSeconds) ? input.timeoutSeconds * 1000 : DEFAULT_TIMEOUT_MS),
   );
   const spawnProcess = ctx.spawnProcess ?? ((file, args, opts) => nodeSpawn(file, args, opts));
-
-  const startedAt = now();
-  let resumed = !!prevSession;
-  let spec = buildEngineCommand(assignment.engine, assignment, {
-    role,
-    systemPrompt,
-    prompt: buildPrompt(resumed),
-    resumeSessionId: prevSession?.sessionId ?? null,
-    config,
-  });
-  let run = await runSubprocess(bin, spec, { cwd, env: workerEnv, timeoutMs, spawnProcess });
-  let parsed = parseEngineOutput(assignment.engine, run.stdout, run.stderr, run.exitCode);
-
-  // If resuming an old native session failed, retry once fresh with full digest.
-  if (resumed && (run.timedOut || parsed.isError || !parsed.reply)) {
-    resumed = false;
-    spec = buildEngineCommand(assignment.engine, assignment, {
-      role,
-      systemPrompt,
-      prompt: buildPrompt(false),
-      resumeSessionId: null,
-      config,
-    });
-    run = await runSubprocess(bin, spec, { cwd, env: workerEnv, timeoutMs, spawnProcess });
-    parsed = parseEngineOutput(assignment.engine, run.stdout, run.stderr, run.exitCode);
-  }
-
-  const durationMs = Math.max(0, now() - startedAt);
-  if (run.timedOut) {
-    throw new Error(`${ROLE_SPECS[role].label} (${roleEngineLabel(assignment.engine)} / ${assignment.model}) timed out after ${Math.round(timeoutMs / 1000)}s.`);
-  }
-  if (parsed.isError || !parsed.reply) {
-    const detail = (parsed.reply || stripAnsi(run.stderr) || `exited with code ${run.exitCode}`).slice(0, 600);
-    throw new Error(`${ROLE_SPECS[role].label} (${roleEngineLabel(assignment.engine)} / ${assignment.model}) failed: ${detail}`);
-  }
-
+  const runGit = ctx.runGit ?? defaultRunGit;
+  const isWriteRole = ROLE_SPECS[role].access !== 'read';
+  const activeFile = roleActivePath(logFile);
   const exchangeId = `rx-${crypto.randomUUID().slice(0, 8)}`;
-  const record: RoleExchangeRecord = {
+
+  let releaseLock: (() => void) | null = null;
+  if (isWriteRole) {
+    releaseLock = await acquireWriteLock(
+      writeLockPath(logFile, cwd),
+      { pid: process.pid, role, itemId, ts: now() },
+      { waitMs: ctx.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS, now },
+    );
+  }
+
+  writeActiveRoleCall(activeFile, {
     id: exchangeId,
-    ts: now(),
+    pid: process.pid,
     fromRole,
     toRole: role,
     engine: assignment.engine,
     model: assignment.model,
     effort: assignment.effort,
-    message,
-    reply: parsed.reply,
-    sessionId: parsed.sessionId ?? (resumed ? prevSession?.sessionId ?? null : null),
-    durationMs,
-    usage: parsed.usage,
-  };
-  appendRoleExchange(logFile, record);
+    message: message.slice(0, 300),
+    startedAt: now(),
+  });
 
-  return {
-    role,
-    label: ROLE_SPECS[role].label,
-    engine: assignment.engine,
-    engineLabel: roleEngineLabel(assignment.engine),
-    model: assignment.model,
-    effort: assignment.effort,
-    access: ROLE_SPECS[role].access,
-    reply: parsed.reply,
-    sessionId: record.sessionId,
-    resumed,
-    durationMs,
-    exchangeId,
-    ...(parsed.usage ? { usage: parsed.usage } : {}),
-  };
+  try {
+    const beforeGit = isWriteRole ? await runGit(['status', '--porcelain'], cwd) : null;
+    const startedAt = now();
+    let resumed = !!prevSession;
+    let spec = buildEngineCommand(assignment.engine, assignment, {
+      role,
+      systemPrompt,
+      prompt: buildPrompt(resumed),
+      resumeSessionId: prevSession?.sessionId ?? null,
+      config,
+    });
+    let run = await runSubprocess(bin, spec, { cwd, env: workerEnv, timeoutMs, spawnProcess });
+    let parsed = parseEngineOutput(assignment.engine, run.stdout, run.stderr, run.exitCode);
+
+    // If resuming an old native session failed, retry once fresh with full digest.
+    if (resumed && (run.timedOut || parsed.isError || !parsed.reply)) {
+      resumed = false;
+      spec = buildEngineCommand(assignment.engine, assignment, {
+        role,
+        systemPrompt,
+        prompt: buildPrompt(false),
+        resumeSessionId: null,
+        config,
+      });
+      run = await runSubprocess(bin, spec, { cwd, env: workerEnv, timeoutMs, spawnProcess });
+      parsed = parseEngineOutput(assignment.engine, run.stdout, run.stderr, run.exitCode);
+    }
+
+    const durationMs = Math.max(0, now() - startedAt);
+    if (run.timedOut) {
+      throw new Error(`${ROLE_SPECS[role].label} (${roleEngineLabel(assignment.engine)} / ${assignment.model}) timed out after ${Math.round(timeoutMs / 1000)}s.`);
+    }
+    if (parsed.isError || !parsed.reply) {
+      const detail = (parsed.reply || stripAnsi(run.stderr) || `exited with code ${run.exitCode}`).slice(0, 600);
+      throw new Error(`${ROLE_SPECS[role].label} (${roleEngineLabel(assignment.engine)} / ${assignment.model}) failed: ${detail}`);
+    }
+
+    const gitDelta = isWriteRole ? await captureGitDelta(beforeGit, cwd, runGit) : { changedFiles: [], diffStat: null };
+    const replyCap = ctx.replyCap ?? DIRECT_REPLY_CHAR_CAP;
+    let artifactPath: string | undefined;
+    let directReply = parsed.reply;
+    let truncated = false;
+    const fullChars = parsed.reply.trim().length;
+    if (fullChars > replyCap) {
+      artifactPath = saveRoleArtifact(logFile, exchangeId, role, parsed.reply);
+      const bounded = boundDirectReply(parsed.reply, artifactPath, replyCap);
+      directReply = bounded.text;
+      truncated = bounded.truncated;
+    }
+
+    const record: RoleExchangeRecord = {
+      id: exchangeId,
+      ts: now(),
+      fromRole,
+      toRole: role,
+      engine: assignment.engine,
+      model: assignment.model,
+      effort: assignment.effort,
+      message,
+      reply: directReply,
+      sessionId: parsed.sessionId ?? (resumed ? prevSession?.sessionId ?? null : null),
+      durationMs,
+      truncated,
+      artifactPath: artifactPath ?? null,
+      fullChars,
+      changedFiles: gitDelta.changedFiles,
+      diffStat: gitDelta.diffStat,
+      usage: parsed.usage,
+    };
+    appendRoleExchange(logFile, record);
+
+    return {
+      role,
+      label: ROLE_SPECS[role].label,
+      engine: assignment.engine,
+      engineLabel: roleEngineLabel(assignment.engine),
+      model: assignment.model,
+      effort: assignment.effort,
+      access: ROLE_SPECS[role].access,
+      reply: directReply,
+      sessionId: record.sessionId,
+      resumed,
+      durationMs,
+      exchangeId,
+      ...(truncated ? { truncated: true, artifactPath, fullChars } : {}),
+      ...(gitDelta.changedFiles.length ? { changedFiles: gitDelta.changedFiles } : {}),
+      ...(gitDelta.diffStat ? { diffStat: gitDelta.diffStat } : {}),
+      ...(parsed.usage ? { usage: parsed.usage } : {}),
+    };
+  } finally {
+    clearActiveRoleCall(activeFile, exchangeId);
+    releaseLock?.();
+  }
 }

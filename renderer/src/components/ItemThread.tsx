@@ -66,6 +66,7 @@ import { ThreadsMade, type MadeRow } from './ThreadsMade';
 import { TeammatesContext } from '../teammates/row-lead';
 import { RouteLine } from './RouteLine';
 import { TeammateOffer } from './TeammateOffer';
+import { RoleTimeline } from './RoleTimeline';
 import { withoutLoneQuoteMark } from '../typed-message';
 import { teammateIdOf, OFFER_LABEL } from '../../../shared/teammates.mts';
 import { REACH_LABEL } from '../../../shared/teammate-reach.mts';
@@ -602,6 +603,7 @@ export function ItemThread({ askAbout = false, onOpenFileMark, item, engine, eng
         thread.host,
       )}
       {answer}
+      <RoleTimeline itemId={item.id} running={!!session} updatedAt={item.updatedAt} />
       <TeammateOffer item={item} />
       {afterList}
       {signInHere}

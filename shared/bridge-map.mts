@@ -234,6 +234,7 @@ export const REQUEST_CHANNELS: Readonly<Record<string, string>> = {
   windowLag: 'zero:window-lag',
   sessionTrace: 'zero:session-trace',
   itemHistory: 'zero:item-history',
+  roleThread: 'zero:role-thread',
   openArtifact: 'zero:open-artifact',
   openWith: 'zero:open-with',
   folderPictures: 'zero:folder-pictures',

@@ -40,9 +40,42 @@ export interface RoleExchangeSummary {
   message: string;
   reply: string;
   durationMs: number;
+  truncated?: boolean;
+  artifactPath?: string | null;
+  fullChars?: number;
+  changedFiles?: string[];
+  diffStat?: string | null;
+}
+
+export interface ActiveRoleCall {
+  id: string;
+  pid: number;
+  fromRole: RoleId;
+  toRole: RoleId;
+  engine: RoleEngine;
+  model: string;
+  effort: string | null;
+  message: string;
+  startedAt: number;
+}
+
+export interface RoleThreadTotals {
+  exchanges: number;
+  durationMs: number;
+  byRole: Partial<Record<RoleId, number>>;
+  totalTokens: number;
+  changedFiles: string[];
+}
+
+export interface RoleThreadSnapshot {
+  exchanges: Array<RoleExchangeSummary & { id: string; sessionId: string | null; usage?: Record<string, unknown> | null }>;
+  active: ActiveRoleCall[];
+  totals: RoleThreadTotals;
 }
 
 export const MAX_ROLE_DEPTH = 2;
+export const DIRECT_REPLY_CHAR_CAP = 6_000;
+export const DIFF_STAT_CHAR_CAP = 2_000;
 
 export const ROLE_ENGINE_LABELS: Readonly<Record<RoleEngine, string>> = Object.freeze({
   claude: 'Claude Code',
@@ -169,7 +202,9 @@ export function rolesBrief(config: ModelRolesConfig, { currentRole = 'orchestrat
     'Guidelines:',
     '- Delegate bulk codebase search, file reading, and mechanical gathering to `explorer` first so expensive models keep a small context.',
     '- Ask `architect` when you need architecture, engineering design, or tricky trade-offs before changing code.',
-    '- Delegate concrete code edits, tests, and long writing to `implementer`; it edits the same task branch directly, and you review its diff before finishing.',
+    '- Delegate concrete code edits, tests, and long writing to `implementer`; it edits the same task branch directly and returns `changedFiles` + `diffStat` so you can review without re-reading whole files.',
+    '- Read-only roles (`explorer`, `architect`) can run in parallel; write roles serialize automatically on the shared folder to prevent file conflicts.',
+    '- Oversized specialist replies are automatically saved to an artifact file with a compact preview so your context window stays small.',
     '- Pass crisp, self-contained requests and continue a role\'s session (`continueSession: true`, the default) for follow-up turns.',
   ];
   if (currentRole && isRoleId(currentRole)) {
@@ -209,6 +244,24 @@ const trim = (s: string, max: number) => {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 };
 
+/** Keeps oversized replies from flooding the orchestrator's context window. */
+export function boundDirectReply(reply: string, artifactPath: string, cap = DIRECT_REPLY_CHAR_CAP): { text: string; truncated: boolean; fullChars: number } {
+  const clean = reply.trim();
+  const fullChars = clean.length;
+  if (fullChars <= cap) return { text: clean, truncated: false, fullChars };
+  const notice = `\n\n[Truncated ${fullChars} chars to protect context window. Full reply saved at: ${artifactPath}]`;
+  const budget = Math.max(400, cap - notice.length);
+  const headSize = Math.floor(budget * 0.72);
+  const tailSize = Math.max(120, budget - headSize - 7);
+  const head = clean.slice(0, headSize).trimEnd();
+  const tail = clean.slice(-tailSize).trimStart();
+  return {
+    text: `${head}\n[...]\n${tail}${notice}`,
+    truncated: true,
+    fullChars,
+  };
+}
+
 /** Compact shared conversation log handed to peers so all roles stay aligned on the same thread. */
 export function formatConversationDigest(entries: readonly RoleExchangeSummary[], maxChars = 6000): string {
   if (!entries.length) return '';
@@ -216,10 +269,15 @@ export function formatConversationDigest(entries: readonly RoleExchangeSummary[]
   let used = 0;
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const e = entries[i];
+    const extra = [
+      e.changedFiles?.length ? `Changed files: ${e.changedFiles.join(', ')}` : '',
+      e.artifactPath ? `Full reply file: ${e.artifactPath}` : '',
+    ].filter(Boolean);
     const block = [
       `[${e.fromRole} -> ${e.toRole} (${roleEngineLabel(e.engine)} / ${e.model})]`,
       `Request: ${trim(e.message, 600)}`,
       `Reply: ${trim(e.reply, 1400)}`,
+      ...extra,
     ].join('\n');
     if (blocks.length > 0 && used + block.length + 2 > maxChars) break;
     blocks.unshift(block);
@@ -230,4 +288,13 @@ export function formatConversationDigest(entries: readonly RoleExchangeSummary[]
     ...blocks,
     '--- End prior conversation ---',
   ].join('\n\n');
+}
+
+export function extractTokenCount(usage: Record<string, unknown> | null | undefined): number {
+  if (!usage || typeof usage !== 'object') return 0;
+  if (typeof usage.total_tokens === 'number' && Number.isFinite(usage.total_tokens)) return usage.total_tokens;
+  const sum = ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens']
+    .map((k) => (typeof usage[k] === 'number' && Number.isFinite(usage[k]) ? usage[k] : 0))
+    .reduce((a, b) => a + b, 0);
+  return sum;
 }

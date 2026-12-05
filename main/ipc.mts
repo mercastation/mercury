@@ -90,7 +90,8 @@ import { openDemo } from './demo.mts';
 import { AgentSchedule } from './agent-schedule.mts';
 import { agentKey, agentRowId } from '../shared/agents.mts';
 import { chatFromSession, rowForSession } from '../shared/bring-in.mts';
-import { machineryPath } from './store/home.mts';
+import { machineryPath, storeRootEnv } from './store/home.mts';
+import { readRoleThreadSnapshot } from '../mcp/core/roles.mts';
 import { EVENT_NAMES } from '../shared/analytics-events.mts';
 import { appFinder } from './everything-found.mts';
 import { openedOf } from '../shared/opened-lately.mts';
@@ -3404,6 +3405,15 @@ export function registerIpc<W extends IpcWindow>({ store, supervisor, config, wi
     } catch (err) {
       return { ok: false, error: (err as Error).message, lines: [] };
     }
+  });
+
+  ipcMain.handle('zero:role-thread', (_e, { id }: { id?: string } = {}) => {
+    const cleanId = String(id ?? '').trim();
+    if (!cleanId || !/^[\w-]+$/.test(cleanId)) {
+      return { exchanges: [], active: [], totals: { exchanges: 0, durationMs: 0, byRole: {}, totalTokens: 0, changedFiles: [] } };
+    }
+    const env = { ...process.env, ...storeRootEnv(config.storeRoot), STORE_ACCOUNT_ID: config.accountId };
+    return readRoleThreadSnapshot(cleanId, env);
   });
 
   // UPDATES (main/updater.mts). Two doors and no more: look now, and install

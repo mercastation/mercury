@@ -318,6 +318,7 @@ contextBridge.exposeInMainWorld('zero', {
   sessionTrace: (payload) => ipcRenderer.invoke('zero:session-trace', payload),
   // Everything that happened on one task, as the ledger lines it happened as.
   itemHistory: (payload) => ipcRenderer.invoke('zero:item-history', payload),
+  roleThread: (payload) => ipcRenderer.invoke('zero:role-thread', payload),
   openArtifact: (payload) => ipcRenderer.invoke('zero:open-artifact', payload),
   // The apps the open mark's menu offers for a file.
   openWith: (payload) => ipcRenderer.invoke('zero:open-with', payload),

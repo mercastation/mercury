@@ -1,0 +1,121 @@
+/* Specialist role conversation timeline inside a thread. */
+
+.role-tl {
+  margin: 10px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--wash);
+  overflow: hidden;
+}
+
+.role-tl-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.role-tl-head:hover { background: var(--film-strong, rgba(128, 128, 128, 0.08)); }
+.role-tl-title { font-weight: 500; }
+.role-tl-meta { color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.role-tl-badges { display: inline-flex; flex-wrap: wrap; gap: 5px; }
+.role-tl-caret { margin-left: auto; color: var(--text-faint); font-size: 11.5px; }
+
+.role-tl-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.role-tl-live {
+  padding: 6px 12px 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.role-tl-active {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 12px;
+}
+
+.role-tl-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  flex: none;
+}
+
+.role-tl-active-msg { color: var(--text-faint); }
+
+.role-tl-list {
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+}
+
+.role-tl-item {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.role-tl-item + .role-tl-item { border-top: 1px solid var(--line); }
+
+.role-tl-item-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.role-tl-route { font-weight: 500; color: var(--text); }
+.role-tl-engine { color: var(--text-dim); }
+.role-tl-time { margin-left: auto; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.role-tl-req { font-size: 12px; color: var(--text-dim); }
+.role-tl-reply { font-size: 12.5px; color: var(--text); line-height: 1.45; }
+
+.role-tl-files { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+.role-tl-file {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-family: var(--mono, monospace);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.role-tl-diff {
+  margin: 4px 0 0;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--film-strong, rgba(0, 0, 0, 0.08));
+  color: var(--text-dim);
+  font-family: var(--mono, monospace);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-x: auto;
+  white-space: pre;
+}
