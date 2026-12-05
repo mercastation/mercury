@@ -28,6 +28,8 @@ export interface ReplyPick {
    *  one (w-e1a42f6b21). Absent is the ordinary reply, which says nothing
    *  about agents and leaves the row's own alone. */
   engine?: string | null;
+  /** Per-thread Fusion mode override toggled in the reply options. */
+  fusion?: boolean;
 }
 
 interface EngineFacts {

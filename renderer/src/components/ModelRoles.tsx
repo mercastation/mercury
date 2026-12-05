@@ -57,9 +57,9 @@ export function ModelRolesRows({
     <>
       <div className="set-row">
         <div className="set-row-copy">
-          <div className="set-row-label">Specialist roles on the same thread</div>
+          <div className="set-row-label">Fusion mode (default for new threads)</div>
           <div className="set-row-desc">
-            Let your subscriptions collaborate inside one thread: architect and explorer stay read-only while the implementer edits the shared branch.
+            You can toggle Fusion directly in any thread's chat options. Turn this on only if you want new threads to start in Fusion mode by default across all projects.
           </div>
         </div>
         <div className="set-row-ctl">

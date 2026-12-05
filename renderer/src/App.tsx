@@ -8382,6 +8382,8 @@ export default function App() {
                       : null}>
                 <Focus
                   cloudKeys={snap.cloud?.setUp ? (snap.cloud.keys ?? []).map((k) => k.name) : null}
+                  fusionDefault={!!snap.fusionDefault}
+                  onFusion={(on) => { void api.threadEdit(focused.product, focused.id, { fusion: on }).then(() => refresh()); }}
                   // A run of a repeating task carries its rule into the
                   // summary: what every run is told, and Stop repeating.
                   repeat={focusedRule ? {
@@ -8786,6 +8788,7 @@ export default function App() {
       {(modal === 'compose' || clearSlot) && drawnIn(
         <ThreadComposer
           demands={demands}
+          fusionDefault={!!snap.fusionDefault}
           statusLine={snap.phoneStatus}
           key={`${modal === 'compose' ? 'card' : 'page'}${tourTask ? '-practice' : ''}`}
           inline={modal !== 'compose'}

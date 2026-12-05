@@ -30,6 +30,7 @@
 // closes the menu before it closes the card.
 
 import { PriorityIcon } from '../components/Priority';
+import { FusionChip } from '../components/FusionChip';
 import { PhoneStatus } from '../components/PhoneStatus';
 import { SEND } from '../this-keyboard';
 import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
@@ -154,8 +155,10 @@ export interface ComposeStart {
 }
 
 export function ThreadComposer({
-  products, items, demands, engines, furtherEngines, workspaceEngine, codexModels, codexModelDefault, defaultProduct, initial, scripted, onOpenMenu, onClose, onSent, onSending, onFailed, onOpenConversation, toChat, onReorderProjects, onNewProject, selectProject, agentMates, onToTeammate, inline = false, onWriting, handOver, statusLine, ideas, askFolder = false, onSendToAgent, blockChoicesFor, outOfUsage,
+  products, items, demands, engines, furtherEngines, workspaceEngine, codexModels, codexModelDefault, defaultProduct, initial, scripted, onOpenMenu, onClose, onSent, onSending, onFailed, onOpenConversation, toChat, onReorderProjects, onNewProject, selectProject, agentMates, onToTeammate, inline = false, onWriting, handOver, statusLine, ideas, askFolder = false, onSendToAgent, blockChoicesFor, outOfUsage, fusionDefault = false,
 }: {
+  /** Whether new threads start with Fusion mode on by default (Settings → Running). */
+  fusionDefault?: boolean;
   /** `supervisor.outOfUsage`: each agent whose account is out of usage, and when it comes back. */
   outOfUsage?: Record<string, { tool: string; until: number }>;
   /** The default agent from Settings, which every new card opens on. */
@@ -414,6 +417,9 @@ export function ThreadComposer({
     if (pick.engine !== 'claude' && pick.engine !== 'codex' && !further.some((e) => e.id === pick.engine)) setPick(remembered());
   }, [codexOffered, claudeOffered, furtherIds]);
   const [effort, setEffort] = useState<string | null>(() => readLastEffort(undefined, pick.engine));
+  const [fusion, setFusion] = useState<boolean>(() => !!fusionDefault);
+  const [fusionTouched, setFusionTouched] = useState(false);
+  useEffect(() => { if (!fusionTouched) setFusion(!!fusionDefault); }, [fusionDefault, fusionTouched]);
   // The setup asks which agent while this box is already open behind it.
   useEffect(() => {
     const chosen = (e: Event) => {
@@ -678,6 +684,7 @@ export function ThreadComposer({
     const next = readLastRecipient(others, agentMates, !!onToTeammate);
     setText(''); setAttachments([]); setWhen(null); setSending(false);
     setTo(next.to); setMate(next.mate); setAuto(next.auto); setAlso([]); setSendAs('message'); setDue(null); setSubject('');
+    setFusion(!!fusionDefault); setFusionTouched(false);
     textRef.current?.blur();
   };
 
@@ -727,6 +734,7 @@ export function ThreadComposer({
           // clock in it, and the only one that answers "I am not ready yet".
           ...(when.start ? { start: when.start } : {}),
           ...harness,
+          ...(fusion || fusionTouched ? { fusion } : {}),
           ...branch?.field,
           ...(team ? sharingFields(visibility, chosenHere) : {}),
           ...(initial?.named && message.title === initial.named ? { label: initial.named } : {}),
@@ -1523,6 +1531,15 @@ export function ThreadComposer({
     </span>
   );
   // Who sees it sits before the level here, as in the approved picture.
+  const fusionChip = (
+    <FusionChip
+      active={fusion}
+      onToggle={() => { setFusionTouched(true); setFusion((v) => !v); }}
+      title={fusion ? 'Modo Fusion ativo: esta thread delega para os papéis especialistas' : 'Ativar modo Fusion nesta thread'}
+      labelClassName="tc-chip-text"
+    />
+  );
+
   const quietBar = quiet && (
     <div className="tc-bar tc-fit" ref={fitBar}>
       {fieldNode('To')}
@@ -1540,6 +1557,7 @@ export function ThreadComposer({
         {projectChip}
         <span className="tc-gap" />
         {team && seesChip(visibility)}
+        {fusionChip}
         {priorityChip}
         {stopperNote}
         {talk.on ? <Listening talk={talk} /> : clipButton}
@@ -1716,6 +1734,7 @@ export function ThreadComposer({
             )}
             {demandChip}
             {priorityChip}
+            {fusionChip}
             {team && seesChip(visibility)}
             {onPhone() && !person && !mate && !talk.on && (
               <MeetingRecorder onSay={setError} onRecorded={(files, startedAt) => {
@@ -1748,6 +1767,7 @@ function Swatch({ slug }: { slug: string }) {
 // THE APP'S OWN PRIORITY BARS. Urgent is a fourth bar, never an exclamation
 // mark in a box (w-bba20a03f5, Priority.tsx), whatever the drawing showed.
 const PrioGlyph = ({ id }: { id: PriorityChoice }) => <span className="tc-prio"><PriorityIcon id={id} /></span>;
+
 /** The sidebar's flag for Demands, so this chip is not read as the priority one beside it. */
 const DemandGlyph = () => <span className="tc-prio"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6.5 20V4.5" /><path d="M6.5 5.5h10.5l-2.2 3.5 2.2 3.5H6.5" /></svg></span>;
 

@@ -405,6 +405,8 @@ describe('specialist roles converse on the same thread', () => {
 
     const hits = searchSettings('model roles', { pages: ['running'] });
     expect(hits.some((h) => h.page === 'running' && h.anchor === 'model-roles')).toBe(true);
+    const fusionHits = searchSettings('fusion', { pages: ['running'] });
+    expect(fusionHits.some((h) => h.page === 'running' && h.anchor === 'model-roles')).toBe(true);
     expect(REQUEST_CHANNELS.roleThread).toBe('zero:role-thread');
   });
 
@@ -687,5 +689,41 @@ describe('specialist roles converse on the same thread', () => {
     const passData = JSON.parse(fs.readFileSync(pass!, 'utf8')) as { env: Record<string, string> };
     expect(passData.env.ZERO_APP_DIR).toBe(tmpDir);
     expect(passData.env.ZERO_CWD).toBe(workDir);
+  });
+
+  it('persists per-thread fusion flag in the ledger and overrides global default in Supervisor', async () => {
+    const workItemsDisk = await import('../main/store/work-items.mts');
+    const { Supervisor } = await import('../main/supervisor.mts');
+    const prodDir = path.join(storeDir, 'accounts', 'acc-1', 'demo-app');
+    fs.mkdirSync(prodDir, { recursive: true });
+
+    const created = workItemsDisk.createWorkItem(prodDir, { title: 'Test fusion toggle', kind: 'directive', labels: ['founder'] }, { source: 'system' });
+    const enabledItem = workItemsDisk.updateWorkItem(prodDir, created.id, { fusion: true }, { source: 'founder' });
+    expect(enabledItem?.fusion).toBe(true);
+
+    const disabledItem = workItemsDisk.updateWorkItem(prodDir, created.id, { fusion: false }, { source: 'founder' });
+    expect(disabledItem?.fusion).toBe(false);
+
+    // Supervisor with global default OFF still enables Fusion for threads with fusion: true.
+    const fakeStore = { listProducts: () => [], listItems: () => [] };
+    const supOff = new Supervisor({
+      storeRoot: storeDir,
+      accountId: 'acc-1',
+      modelRoles: { ...defaultModelRoles(), enabled: false },
+    }, fakeStore as never, tmpDir, tmpDir, tmpDir);
+    expect(supOff.isFusionFor(null)).toBe(false);
+    expect(supOff.isFusionFor({ fusion: true })).toBe(true);
+    expect(supOff.modelRolesBrief({ fusion: false })).toBe('');
+    expect(supOff.modelRolesBrief({ fusion: true })).toContain('MANDATORY ORCHESTRATOR MODE');
+
+    // Supervisor with global default ON respects per-thread fusion: false.
+    const supOn = new Supervisor({
+      storeRoot: storeDir,
+      accountId: 'acc-1',
+      modelRoles: { ...defaultModelRoles(), enabled: true },
+    }, fakeStore as never, tmpDir, tmpDir, tmpDir);
+    expect(supOn.isFusionFor(null)).toBe(true);
+    expect(supOn.isFusionFor({ fusion: false })).toBe(false);
+    expect(supOn.modelRolesBrief({ fusion: false })).toBe('');
   });
 });

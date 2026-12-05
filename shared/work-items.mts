@@ -82,6 +82,7 @@ export type WorkItemPatch = {
   engine?: string;
   model?: string;
   effort?: string;
+  fusion?: boolean;
   baseBranch?: string;
   start?: 'later' | 'now';
   assignee?: string;
@@ -315,7 +316,7 @@ export const CLAUDE_PERMISSION_MODES = [
 export const WORK_ITEM_FIELDS: readonly WorkItemField[] = [
   'title', 'label', 'body', 'kind', 'labels', 'priority', 'parent',
   'status', 'result', 'note', 'answer', 'product', 'runAt', 'snoozedUntil', 'answeredThrough',
-  'engine', 'model', 'effort',
+  'engine', 'model', 'effort', 'fusion',
   // The local branch this thread's folder starts from, when it was picked for this thread.
   'baseBranch',
   // WHETHER THIS HAS BEEN STARTED AT ALL. 'later' is a thread written down and
@@ -737,6 +738,7 @@ function coerceField(field: string, value: Unchecked): PatchValue | undefined {
     // the workspace default would have thrown in exactly the place described
     // above, before the answer was written, losing the message.
     case 'model': case 'effort': case 'engine': return clearable(value, MAX_SHORT);
+    case 'fusion': return typeof value === 'boolean' ? value : undefined;
     case 'status': return (WORK_ITEM_STATUSES as readonly unknown[]).includes(value) ? value as WorkItemStatus : undefined;
     case 'priority': return Number.isFinite(value) ? Math.trunc(value as number) : undefined;
     // When this item may next be acted on, in epoch ms. 0 means unscheduled,

@@ -1,4 +1,5 @@
 import { RemoteControl } from './RemoteControl';
+import { FusionChip } from './FusionChip';
 import { dropHalfMention, heldKeyThatOpenedTheBox, keyInTheReplyBox, replyName, replyTarget, sendKeyFor } from '../reply-keys';
 import { onPhone } from '../phone-screen';
 import { FilmBar, useFilm } from './FilmPlayer';
@@ -768,7 +769,11 @@ const goIcon = <svg viewBox="0 0 24 24" width="15" height="15" fill="none" strok
 /** An arrow going in through a door: into here. The arrow has to read at 15 points. */
 const inIcon = <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" /><path d="m9 16 4-4-4-4" /><path d="M13 12H3" /></svg>;
 
-export function Focus({ artifactView, previewSample, onOpenArtifact, artifactSlot, inlineArtifacts, headerTarget, cornerHeaderTarget, crumbFrom, item, parent, blockedBy, filed = [], runningMode, engineChoice, runningEngine, codexModels, codexModelDefault, engines, items, session, live, stoppable: stoppableIn, productDir, repoDir, selectedOption, returnedFromSnooze, scheduledUntil, scheduledByAgent, replyOpen, sending, stalled, openDoc, resumeAt, onScrolled, onOpenDoc, onCloseDoc, onRedeliver, onTryAgain, onUnschedule, onClose, onResolve, onCloseTask, onPick, onReply, onReplySend, onReplyClose, onStop, onRunNow, onPin, place: runsIn = null, onPlace, onReopen, onReopenDone, onMove, onPriority, outside = 'all', onOutside, onBringIn, onSnooze, onReveal, onOpenItem, onApproveFiled, onHereFiled, onDismissFiled, onStartAllFiled, onDismissAllFiled, closeAsk, onNotice, onHandToAgent, onAddPeople, onShare, giveTo = [], onGive, onAsk, onTag, asksCorner = null, shippedMark = null, onShipped, waitChoices = [], waitNow = null, waitEndedWords = null, onWait, repeat = null, pageAsk = null, onAsked, onShown, aboveDock, questions, queue = null, onePage = false, inChats = false, openAt = null, cloudKeys = null, outOfUsage }: {
+export function Focus({ artifactView, previewSample, onOpenArtifact, artifactSlot, inlineArtifacts, headerTarget, cornerHeaderTarget, crumbFrom, item, parent, blockedBy, filed = [], runningMode, engineChoice, runningEngine, codexModels, codexModelDefault, engines, items, session, live, stoppable: stoppableIn, productDir, repoDir, selectedOption, returnedFromSnooze, scheduledUntil, scheduledByAgent, replyOpen, sending, stalled, openDoc, resumeAt, onScrolled, onOpenDoc, onCloseDoc, onRedeliver, onTryAgain, onUnschedule, onClose, onResolve, onCloseTask, onPick, onReply, onReplySend, onReplyClose, onStop, onRunNow, onPin, place: runsIn = null, onPlace, onReopen, onReopenDone, onMove, onPriority, outside = 'all', onOutside, onBringIn, onSnooze, onReveal, onOpenItem, onApproveFiled, onHereFiled, onDismissFiled, onStartAllFiled, onDismissAllFiled, closeAsk, onNotice, onHandToAgent, onAddPeople, onShare, giveTo = [], onGive, onAsk, onTag, asksCorner = null, shippedMark = null, onShipped, waitChoices = [], waitNow = null, waitEndedWords = null, onWait, repeat = null, pageAsk = null, onAsked, onShown, aboveDock, questions, queue = null, onePage = false, inChats = false, openAt = null, cloudKeys = null, outOfUsage, fusionDefault = false, onFusion }: {
+  /** Workspace default for Fusion mode when the thread has not set its own override. */
+  fusionDefault?: boolean;
+  /** Toggle Fusion mode directly on this thread. */
+  onFusion?: (on: boolean) => void;
   /** `supervisor.outOfUsage`, for the reply box's model chip. */
   outOfUsage?: Record<string, { tool: string; until: number }>;
   /** One thing at a time (w-65bcefb857): this thread's place in Needs you and the arrows that walk it. */
@@ -2744,7 +2749,7 @@ export function Focus({ artifactView, previewSample, onOpenArtifact, artifactSlo
                than beside the box: that row is where this card already keeps
                the things you press. It is handed in whole so there is one stop
                button in the app and this card cannot grow a second. */
-            <DockComposer key={`${item.product}:${item.id}`} item={item} runningMode={runningMode} runningEngine={runningEngine} onItsWay={pickOnItsWay(sending)} codexModels={codexModels} codexModelDefault={codexModelDefault} engines={engines} outOfUsage={outOfUsage} items={items} onSend={sendReply} onClose={onReplyClose} onNotice={onNotice} openModel={openModel} talkTo={direct ? talkNames : null} answering={talkAnswer} movesIn={movesIn}
+            <DockComposer key={`${item.product}:${item.id}`} item={item} runningMode={runningMode} runningEngine={runningEngine} onItsWay={pickOnItsWay(sending)} codexModels={codexModels} codexModelDefault={codexModelDefault} engines={engines} outOfUsage={outOfUsage} items={items} onSend={sendReply} onClose={onReplyClose} onNotice={onNotice} openModel={openModel} talkTo={direct ? talkNames : null} answering={talkAnswer} movesIn={movesIn} fusionDefault={fusionDefault} onFusion={onFusion}
               tagPeople={onTag ? giveTo.filter((p) => !p.id.startsWith('mate:')) : null} onTag={onTag ?? null} stop={stopButton} />
           ) : (
             /*
@@ -2765,11 +2770,20 @@ export function Focus({ artifactView, previewSample, onOpenArtifact, artifactSlo
               <span className="dock-pill-text">{folded.text}</span>
               {folded.files && <span className="dock-pill-files">{folded.files}</span>}
               {modelWord && (folded.draft || !withThem) && (
-                <span
-                  className="ts-model"
-                  title="Which model this conversation runs on"
-                  onClick={(e) => { e.stopPropagation(); setOpenModel(true); onReply(); }}
-                >{modelWord}</span>
+                <>
+                  {(typeof item.fusion === 'boolean' ? item.fusion : fusionDefault) && (
+                    <span
+                      className="ts-fusion"
+                      title="Modo Fusion ativo nesta thread"
+                      onClick={(e) => { e.stopPropagation(); onReply(); }}
+                    >Fusion</span>
+                  )}
+                  <span
+                    className="ts-model"
+                    title="Which model this conversation runs on"
+                    onClick={(e) => { e.stopPropagation(); setOpenModel(true); onReply(); }}
+                  >{modelWord}</span>
+                </>
               )}
               <span className="dock-pill-key"><kbd>R</kbd></span>
               {choicesFolded && page && stripShown && !fullScreenDoc && !closeAsk && !answered && <ChoicesShow count={options.length} onShow={foldChoices} />}
@@ -2935,7 +2949,9 @@ function ModePicker({ value, options, label, onChange, onEscape, chip = false, f
   );
 }
 
-function DockComposer({ item, onItsWay = null, runningMode, runningEngine, codexModels = [], codexModelDefault = null, engines, items = [], onSend, onClose, onNotice, stop, openModel = false, talkTo = null, talkWord = 'Reply to', answering = null, outOfUsage, movesIn = false, tagPeople = null, onTag = null }: {
+function DockComposer({ item, onItsWay = null, runningMode, runningEngine, codexModels = [], codexModelDefault = null, engines, items = [], onSend, onClose, onNotice, stop, openModel = false, talkTo = null, talkWord = 'Reply to', answering = null, outOfUsage, movesIn = false, tagPeople = null, onTag = null, fusionDefault = false, onFusion }: {
+  fusionDefault?: boolean;
+  onFusion?: (on: boolean) => void;
   item: WorkItem;
   /** Who @ can tag here; a reply that tags someone goes to them, not to the agent. */
   tagPeople?: readonly Taggable[] | null;
@@ -3070,6 +3086,17 @@ function DockComposer({ item, onItsWay = null, runningMode, runningEngine, codex
   const [touched, setTouched] = useState(() => replyOpensOn(item, readDraftPick(item), onItsWay).touched);
   const [model, setModel] = useState<string | null>(() => replyOpensOn(item, readDraftPick(item), onItsWay).pick.model);
   const [effort, setEffort] = useState<string | null>(() => replyOpensOn(item, readDraftPick(item), onItsWay).pick.effort);
+  const resolvedFusion = typeof item.fusion === 'boolean' ? item.fusion : fusionDefault;
+  const [fusion, setFusion] = useState<boolean>(resolvedFusion);
+  const [fusionTouched, setFusionTouched] = useState(false);
+  useEffect(() => { setFusion(resolvedFusion); setFusionTouched(false); }, [item.id, resolvedFusion]);
+  const toggleFusion = () => {
+    const next = !fusion;
+    setFusion(next);
+    setFusionTouched(true);
+    onFusion?.(next);
+    onNotice(next ? 'Modo Fusion ativado nesta thread' : 'Modo Fusion desativado nesta thread');
+  };
   // AND WHICH CODING AGENT, now the menu offers both (w-e1a42f6b21). Null is
   // the row's own, which main resolved and handed down as `runningEngine`; a
   // value here is a pick that MOVES the thread, and the session cannot follow
@@ -3368,10 +3395,11 @@ function DockComposer({ item, onItsWay = null, runningMode, runningEngine, codex
     // THROUGH `pickToSend`, because the drawer reports the engine's own default
     // as null and the store reads a null model as "clear it", so picking the
     // default unpinned the thread rather than pinning it (../reply-pick.ts).
+    const replyPick = touched
+      ? { ...pickToSend({ model, effort }, { engine: engineShown, was: engineNow, engineCount: engineRows.length + further.length }), ...(fusionTouched ? { fusion } : {}) }
+      : undefined;
     onSend([named.encode(chat.encode(words)), attachedMd].filter(Boolean).join('\n\n'), prio ? priorityValueOf(prio) : undefined, repeat, sent, mode,
-      touched
-        ? pickToSend({ model, effort }, { engine: engineShown, was: engineNow, engineCount: engineRows.length + further.length })
-        : undefined,
+      replyPick,
       canWait && sendAt > Date.now() ? sendAt : undefined);
   };
   // A note being recorded is a draft: the box stays open round it.
@@ -3856,6 +3884,7 @@ function DockComposer({ item, onItsWay = null, runningMode, runningEngine, codex
                 onEscape={() => ref.current?.focus()}
               />
             )}
+            <FusionChip active={fusion} onToggle={toggleFusion} />
             <ReplyModel
               chip
               out={talkTo?.length ? null : outOfUsage?.[engineShown]}
