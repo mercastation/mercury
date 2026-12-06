@@ -64,6 +64,9 @@ export interface WorkspaceRoleConfig {
   activeAccount?: Record<string, string | null | undefined> | null;
   projectAccounts?: Record<string, string | null | undefined> | null;
   codexHome?: string | null;
+  /** In a cloud run Claude Code is signed in by CLAUDE_CODE_OAUTH_TOKEN, the
+   *  person's own subscription, so a Claude helper keeps it (roles-cloud-host.mts). */
+  claudeSignedInByToken?: boolean;
 }
 
 export interface RoleExchangeRecord extends RoleExchangeSummary {
@@ -180,6 +183,7 @@ export function readWorkspaceRoleConfig(appDir: string): WorkspaceRoleConfig {
     activeAccount: raw.activeAccount && typeof raw.activeAccount === 'object' ? (raw.activeAccount as Record<string, string | null | undefined>) : null,
     projectAccounts: raw.projectAccounts && typeof raw.projectAccounts === 'object' ? (raw.projectAccounts as Record<string, string | null | undefined>) : null,
     codexHome: typeof raw.codexHome === 'string' && raw.codexHome ? raw.codexHome : null,
+    claudeSignedInByToken: raw.claudeSignedInByToken === true,
   };
 }
 
@@ -244,6 +248,7 @@ export function roleWorkerEnv(
       || (product ? String(config.projectAccounts?.[product] ?? '').trim() : '')
       || String(config.activeAccount?.claude ?? '').trim();
     if (profile && profile !== 'default') clean.CLAUDE_CONFIG_DIR = profile;
+    if (config.claudeSignedInByToken && baseEnv.CLAUDE_CODE_OAUTH_TOKEN) clean.CLAUDE_CODE_OAUTH_TOKEN = baseEnv.CLAUDE_CODE_OAUTH_TOKEN;
   } else if (engine === 'codex') {
     const home = String(baseEnv.ZERO_CODEX_HOME ?? '').trim() || String(config.codexHome ?? '').trim();
     if (home && home !== 'default') clean.CODEX_HOME = home;

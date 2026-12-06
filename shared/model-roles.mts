@@ -74,6 +74,20 @@ export interface RoleThreadSnapshot {
 }
 
 export const MAX_ROLE_DEPTH = 2;
+
+/** The role tools' words, the same on the Mac (mcp/tools.mts) and in a cloud run (mcp/roles-cloud-host.mts). */
+export const ROLE_TOOL_TEXT = Object.freeze({
+  listRoles: 'List the specialist model roles configured for multi-agent work on this thread (architect, orchestrator, implementer, explorer), which local subscription CLI each uses, whether it is installed, and optionally the recent role conversation history on this thread.',
+  includeHistory: 'include recent role-to-role exchanges on this thread',
+  askRole: 'Delegate one task to a specialist subagent (`explorer`, `architect`, `implementer`) on this same thread and shared working folder, running on that role\'s own local subscription (Claude Code, Antigravity, Devin, or Codex) to save this session\'s plan limits. Prefer `ask_role` / `ask_roles` over built-in subagents (`Agent` / `invoke_subagent`) and over running bulk exploration or multi-file edits yourself. Read-only roles (`explorer`, `architect`) never edit files; `implementer` edits the task branch directly and returns `changedFiles` and `diffStat`.',
+  role: 'specialist role to spawn: explorer (cheap/fast search & reading), architect (design & review), implementer (code, tests & writing), or orchestrator',
+  message: 'clear, self-contained request or follow-up message for this specialist subagent',
+  context: 'optional concise extra context (file paths, constraints, or decisions)',
+  continueSession: 'continue this role\'s existing conversation on this thread when idle (default true; parallel calls of the same role start fresh automatically)',
+  timeoutSeconds: 'maximum wait in seconds (default 300, max 600)',
+  askRoles: 'Spawn 2 to 6 specialist subagents IN TRUE PARALLEL inside one turn on this thread and shared working folder (for example 2–4 `explorer` subagents across independent modules or repos, or `explorer` + `architect` together). Much faster than separate `ask_role` calls because all read-only specialists run concurrently; write roles (`implementer`) serialize automatically to avoid file conflicts.',
+  tasks: 'parallel specialist tasks to launch together',
+});
 export const DIRECT_REPLY_CHAR_CAP = 6_000;
 export const DIFF_STAT_CHAR_CAP = 2_000;
 

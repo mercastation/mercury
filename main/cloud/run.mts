@@ -80,6 +80,7 @@ import { referencedFiles } from '../../shared/referenced-files.mts';
 import { serveApprovals } from '../approval-prompt-core.mts';
 import { helperWatch, HELPERS_LOST } from '../claude-input.mts';
 import { BROWSER_RESULT, browserForTheCloud, takeBrowserHome } from './browser.mts';
+import { rolesForTheCloud } from './roles.mts';
 import { BROWSER_SERVER } from '../../shared/project-browser.mts';
 import type { HelperState } from '../claude-input.mts';
 import { cacheKey, folderKey, sendOnce, pickBase, bundlePast, refsAt, sendConversation, sentRecordPath } from './reuse.mts';
@@ -1192,6 +1193,9 @@ export async function cloudRun({
   const conversations = new Set<string>();
   let mcpConfig: McpConfig = { mcpServers: {} };
   let cloudBrowser: Awaited<ReturnType<typeof browserForTheCloud>> = null;
+  // Fusion's helpers, served in the sandbox: on the command only when the config carries them.
+  const cloudRoles = rolesForTheCloud({ env, caps: imageCaps, engine, argv, cwd });
+  const withRoles = (line: string[]) => (cloudRoles && argValue(argv, '--mcp-config') ? [...cloudRoles.allow, ...line] : line);
   let serverEnv = env;
   let startCursor = 0; let startN = 0; let stdinClosed = false; let startConns: Record<string, ServerConnection> = {};
   const kitPrefix = kit ? kitKey(kit.device, kit.project, kit.item).replace(/\.json$/, '') : null;
@@ -1371,7 +1375,9 @@ export async function cloudRun({
     mcpConfig = JSON.parse(fs.readFileSync(mcpPath, 'utf8'));
     cloudBrowser = codex ? null : await browserForTheCloud(mcpConfig.mcpServers, { runId, caps: imageCaps }).catch(() => null);
     if (cloudBrowser) sending.push(sendFile(null, cloudBrowser.given, Buffer.from(JSON.stringify(cloudBrowser.state))));
-    sending.push(sendFile(mcpPath, mcpPath, Buffer.from(JSON.stringify(mcpConfigForTheCloud(mcpConfig, stubPath, cloudBrowser ? { [BROWSER_SERVER]: cloudBrowser.server } : {})))));
+    const there = mcpConfigForTheCloud(mcpConfig, stubPath, cloudBrowser ? { [BROWSER_SERVER]: cloudBrowser.server } : {});
+    if (cloudRoles) there.mcpServers[cloudRoles.name] = cloudRoles.server;
+    sending.push(sendFile(mcpPath, mcpPath, Buffer.from(JSON.stringify(there))));
   }
   const resumeId = argValue(argv, '--resume');
   if (resumeId) {
@@ -1498,7 +1504,7 @@ export async function cloudRun({
         cwd, engine, ...(plain ? { plain: true } : { branch }), startSha,
         bundleKey: pack.bundle ? key('in.bundle') : null,
         ...(pack.base ? { base: { key: pack.base.key, sha: pack.base.sha }, refs: pack.refs } : {}),
-        argv: [remoteCommand, ...(remoteCommand === 'claude' ? argvForTheCloud(argv, { note: kitNote }) : argv)], env: remoteEnv,
+        argv: [remoteCommand, ...(remoteCommand === 'claude' ? withRoles(argvForTheCloud(argv, { note: kitNote })) : argv)], env: remoteEnv,
         ...(hasOutgoing ? { changesRef: outgoing } : {}),
         ...(remote ? { remote } : {}),
         ...(docsDir ? { docs: docsDir } : {}),
@@ -1529,7 +1535,7 @@ export async function cloudRun({
     ...(env.AGENTBOX_PHONE_DEVICE ? { phone: { device: env.AGENTBOX_PHONE_DEVICE, project: env.ZERO_PRODUCT, item: env.ZERO_ITEM } } : {}),
     ...(plain ? { plain: true } : {}),
     ...(base ? { base, refs: pack.refs } : {}),
-    argv: [remoteCommand, ...(remoteCommand === 'claude' ? argvForTheCloud(argv, { note }) : argv)], env: remoteEnv, files: withoutKeys(files),
+    argv: [remoteCommand, ...(remoteCommand === 'claude' ? withRoles(argvForTheCloud(argv, { note })) : argv)], env: remoteEnv, files: withoutKeys(files),
     // The same number the agent was told in its note, rather than leaving the
     // image's own copy of it as the only one.
     deadlineMs: runLimitMs,

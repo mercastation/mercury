@@ -21,6 +21,7 @@ import type { CloudConfig } from './clients.mts';
 import { readCloudConfig, readCloudKey, imageCapsToTry, noteImageCaps, cloudMachine, noteCloudMachine } from './config.mts';
 import { pickCloudLogin, markCloudLogin, loginObjectKey, cloudAccountsFrom, cloudAccountFrom, cloudLoginInUse, cloudLoginStateForARun, noCloudAccountSentence } from './logins.mts';
 import { keysCarried } from './keys.mts';
+import { helperLoginsWanted } from './roles.mts';
 
 // SIGNED AS THE CLOUD RUNS' OWN USER AND NOBODY ELSE. AWS's libraries read
 // keys from the environment before they read a named profile, so an app
@@ -35,14 +36,19 @@ export function dropAwsSignIns(env: NodeJS.ProcessEnv = process.env) {
 /**
  * The other sign-ins a run carries besides its own, so the agent can call the
  * other tool there the way it can on their Mac. A Claude run carries the Codex
- * account a Codex run would use, when it is ready; a Codex run carries nothing,
- * because Claude's token is long-lived and Codex's is not. Named only, like the
- * run's own.
+ * account a Codex run would use, when it is ready, and the Devin and
+ * Antigravity accounts its Fusion helpers run on (`helpers`); a Codex run
+ * carries nothing, because Claude's token is long-lived and Codex's is not.
+ * Named only, like the run's own.
  */
-export function loginsCarriedBy(engine: string, { only = null, prefer = null, home }: { only?: string[] | null; prefer?: string | null; home?: string } = {}) {
+export function loginsCarriedBy(engine: string, { only = null, prefer = null, home, helpers = [], preferFor = {} }: { only?: string[] | null; prefer?: string | null; home?: string; helpers?: readonly string[]; preferFor?: Record<string, string | null> } = {}) {
   if (engine !== 'claude') return [];
-  const codex = pickCloudLogin('codex', { only, prefer, ...(home ? { home } : {}) });
-  return codex ? [{ engine: 'codex', id: codex.id, key: loginObjectKey('codex', codex.id) }] : [];
+  const carried: { engine: string; id: string; key: string }[] = [];
+  for (const tool of ['codex', ...helpers.filter((h) => h !== 'codex')]) {
+    const rec = pickCloudLogin(tool, { only, prefer: tool === 'codex' ? prefer : preferFor[tool] ?? null, ...(home ? { home } : {}) });
+    if (rec) carried.push({ engine: tool, id: rec.id, key: loginObjectKey(tool, rec.id) });
+  }
+  return carried;
 }
 
 /** What a Claude run's note says about Codex there: carried, or why not. Null for a Codex run. */
@@ -115,7 +121,9 @@ export async function cloudRunFromArgs({ args, env, cwd, stdin, stdout, stderr, 
     if (!kit) { say('no kit: the thread, its project, this computer or the reply\'s place was not named'); return 1; }
   }
   const carry = { only: cloudAccountsFrom(env), prefer: cloudAccountFrom(env, 'codex') };
-  const also = rec ? loginsCarriedBy(engine, carry) : [];
+  // An image older than Devin's carrying refuses a run with these, so only one that said it can take them.
+  const helpers = imageCapsToTry(config).includes('devin') ? helperLoginsWanted(env) : [];
+  const also = rec ? loginsCarriedBy(engine, { ...carry, helpers, preferFor: Object.fromEntries(helpers.map((h) => [h, cloudAccountFrom(env, h)])) }) : [];
   return cloudRun({
     importOnly,
     kit,

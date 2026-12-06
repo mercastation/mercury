@@ -70,6 +70,8 @@ describe('the app’s side of that screen', () => {
   afterEach(() => { fs.rmSync(home, { recursive: true, force: true }); });
   const supervisor = (engines: string[]) => Object.assign(new Supervisor({ home, storeRoot: home, maxConcurrentSessions: 1, authProfiles: ['default'] }, { listItems: () => [], listProducts: () => [] }, '/nonexistent-app'), {
     engineChoices: () => engines.map((id) => ({ id })),
+    // A Mac without Devin's CLI, whichever Mac runs this.
+    _devinHere: () => false,
   });
 
   it('offers Antigravity only where this Mac runs it', () => {

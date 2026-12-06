@@ -1,5 +1,5 @@
 import { currentActivity, mergeRoleActivity } from './agent-activity.mts';
-import { readActiveRoleCalls, roleActivePath, roleThreadPath } from '../mcp/core/roles.mts';
+import { findRoleBinary, readActiveRoleCalls, roleActivePath, roleThreadPath } from '../mcp/core/roles.mts';
 import type { UsageLimit } from '../shared/usage.mts';
 import { workerGitBrief, withWorkerGitBrief } from './worker-git.mts';
 import { handedCommitsNote } from './handed-commits.mts';
@@ -356,6 +356,7 @@ export interface SupervisorConfig {
   antigravityMode?: string | null;
   cloudAntigravityMode?: string | null;
   modelRoles?: unknown;
+  devinBin?: string | null;
   codexHome?: string | null;
   codexModel?: string | null;
   codexMode?: string | null;
@@ -7242,6 +7243,9 @@ export class Supervisor {
   // matched by who it is rather than by folder, since one person can be signed
   // in to two folders. Null when that account is not signed in to the cloud.
   _cloudAccountOfThisMac(engine: string = DEFAULT_ENGINE): string | null {
+    // Devin is no thread engine, so `engineOf` would read it as Claude, and it
+    // has one sign-in on a Mac, which the cloud's first Devin login stands for.
+    if (engine === 'devin') return listCloudLogins('devin', { home: this.config.home }).find((r) => !r.duplicateOf)?.key ?? null;
     const which = engineOf(engine);
     const profile = this._profilesFor(which)[0];
     if (!profile) return null;
@@ -7265,7 +7269,7 @@ export class Supervisor {
   // What a cloud run is handed so it takes that account (main/cloud/run-cli.mts).
   _cloudAccountEnv() {
     const out: Record<string, string> = {};
-    for (const engine of [DEFAULT_ENGINE, 'codex', 'antigravity']) {
+    for (const engine of [DEFAULT_ENGINE, 'codex', 'antigravity', 'devin']) {
       const key = this._cloudAccountOfThisMac(engine);
       if (key) out[CLOUD_ACCOUNT_ENV[engine as keyof typeof CLOUD_ACCOUNT_ENV]] = key;
     }
@@ -7318,9 +7322,15 @@ export class Supervisor {
 
   // The kinds of account the cloud setup offers to add: Claude and Codex as
   // always, and Antigravity only where this Mac runs it, since a cloud account
-  // of an engine this Mac never starts would never be used.
+  // of an engine this Mac never starts would never be used. Devin is no thread
+  // engine: its account serves Fusion's helpers, so it is offered where this
+  // Mac has Devin's CLI.
   _cloudKinds(): string[] {
-    return [DEFAULT_ENGINE, 'codex', ...(this.engineChoices().some((e) => e.id === 'antigravity') ? ['antigravity'] : [])];
+    return [DEFAULT_ENGINE, 'codex', ...(this.engineChoices().some((e) => e.id === 'antigravity') ? ['antigravity'] : []), ...(this._devinHere() ? ['devin'] : [])];
+  }
+
+  _devinHere(): boolean {
+    return !!findRoleBinary('devin', { modelRoles: normalizeModelRoles(this.config.modelRoles), devinBin: this.config.devinBin ?? null }, process.env, { home: this.config.home || os.homedir() });
   }
 
   // THE ACCOUNTS SHE ADDED FOR THE CLOUD, of every engine, oldest first, each
@@ -7331,7 +7341,7 @@ export class Supervisor {
     const now = Date.now();
     const out: Record<string, unknown>[] = [];
     let here: (Partial<AccountIdentity> & { profile: string })[] | null = null;
-    for (const engine of [DEFAULT_ENGINE, 'codex', 'antigravity']) {
+    for (const engine of [DEFAULT_ENGINE, 'codex', 'antigravity', 'devin']) {
       const inUse = cloudLoginInUse(engine, this._cloudAccountAsk(engine, now))?.key ?? null;
       listCloudLogins(engine, { home: this.config.home }).forEach((r) => {
         const state = cloudLoginState(r, { now });
@@ -7535,8 +7545,9 @@ export class Supervisor {
   // sign-in happens in the cloud; the Mac only relays the link, the code, and
   // how it ended. Anything else is refused.
   async cloudSignIn(action: string, engine: string, key: string | null | undefined, code?: string) {
-    if (engine !== 'codex' && engine !== 'claude' && engine !== 'antigravity') throw new Error('not an engine the cloud runs');
-    const which = engineOf(engine);
+    if (!['codex', 'claude', 'antigravity', 'devin'].includes(engine)) throw new Error('not an engine the cloud runs');
+    // Devin is no thread engine, so `engineOf` would read it as Claude.
+    const which = engine === 'devin' ? 'devin' : engineOf(engine);
     this._cloudSignIns ??= new Map();
     const known = (k: unknown): k is string => typeof k === 'string' && /^acct-[a-z0-9-]{4,40}$/.test(k);
     if (action === 'remove') {
@@ -8367,7 +8378,7 @@ export class Supervisor {
   // A cloud run's environment: this Mac's cloud accounts, the phone it reports
   // to, and the files the person sent its thread, which go with this run only.
   _cloudRelayEnv(given: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-    const { [CLOUD_ACCOUNT_ENV.claude]: _claude, [CLOUD_ACCOUNT_ENV.codex]: _codex, [CLOUD_ACCOUNT_ENV.antigravity]: _antigravity, ...rest } = given;
+    const { [CLOUD_ACCOUNT_ENV.claude]: _claude, [CLOUD_ACCOUNT_ENV.codex]: _codex, [CLOUD_ACCOUNT_ENV.antigravity]: _antigravity, [CLOUD_ACCOUNT_ENV.devin]: _devin, ...rest } = given;
     const env: NodeJS.ProcessEnv = { ...rest, ...this._cloudAccountEnv(),
       ...(this._phoneCarries?.slugs.has(given.ZERO_PRODUCT) ? { AGENTBOX_PHONE_DEVICE: this._phoneCarries.device } : {}),
       // Where a key the run asks this Mac for (main/cloud/key-asks.mts) puts its card, and the public half that checks the answer.
@@ -11468,6 +11479,19 @@ export class Supervisor {
     ].join('\n');
   }
 
+  // A Fusion thread's role settings for its cloud run, which serves the
+  // helpers in the sandbox (main/cloud/roles.mts); nothing when it is not one.
+  _cloudRolesEnv(item: WorkItem): NodeJS.ProcessEnv {
+    if (!this.isFusionFor(item)) return {};
+    const here = isAntigravityMode(this.config.antigravityMode) ? this.config.antigravityMode : null;
+    const roles = {
+      modelRoles: { ...normalizeModelRoles(this.config.modelRoles), enabled: true },
+      antigravityMode: cloudAntigravityMode(this.config.cloudAntigravityMode, null, here),
+      account: this.config.accountId ?? null,
+    };
+    return { ZERO_ROLES: JSON.stringify(roles) };
+  }
+
   isFusionFor(item?: { fusion?: boolean } | null): boolean {
     if (typeof item?.fusion === 'boolean') return item.fusion;
     return normalizeModelRoles(this.config.modelRoles).enabled;
@@ -13385,6 +13409,7 @@ export class Supervisor {
       ZERO_APP_DIR: this.appDir,
       ZERO_CWD: cwd,
       ...(engineOf(engine) === 'claude' && profile && profile !== 'default' ? { ZERO_CLAUDE_CONFIG_DIR: profile } : {}),
+      ...(where === 'cloud' && engineOf(engine) === 'claude' ? this._cloudRolesEnv(item) : {}),
     };
     // A CLOUD RUN IS THE SAME HARNESS, A DIFFERENT PROGRAM: Claude Code's runs
     // main/cloud/run-cli.mts with the same arguments (main/harnesses/claude.mts),

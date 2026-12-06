@@ -122,7 +122,7 @@ export async function unpackFileArchive(file, destination) {
 }
 // What this server can do beyond the first version, said in a start's answer,
 // so a Mac knows rather than guesses whether its asks are honoured.
-const CAPS = ['offline', 'setup', 'kept', 'base', 'plain', 'hold', 'resources', 'keys', 'pieces', 'live-keys', 'folders', 'browser', 'devin'];
+const CAPS = ['offline', 'setup', 'kept', 'base', 'plain', 'hold', 'resources', 'keys', 'pieces', 'live-keys', 'folders', 'browser', 'devin', 'roles'];
 // The other sign-ins a Claude run may carry (`also`).
 const CARRIED = ['codex', 'devin', 'antigravity'];
 // What the run's copy of its project's browser renewed (main/cloud/browser.mts):

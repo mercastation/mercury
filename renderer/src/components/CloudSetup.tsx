@@ -187,7 +187,7 @@ export function CloudSetup({ cloud, onMode, onClose, signInAs = null, plan = nul
   } else {
     body = <div className="fr-stack fr-stack-folders">
       <h1 className="fr-page">{SETUP.homeHead}</h1>
-      <p className="fr-lede">{kinds.includes('antigravity') ? SETUP.homeLedeThree : SETUP.homeLede}</p>
+      <p className="fr-lede">{kinds.includes('devin') ? SETUP.homeLedeHelpers : kinds.includes('antigravity') ? SETUP.homeLedeThree : SETUP.homeLede}</p>
       {/* ONE CARD, ONE COLUMN OF MARKS (2026-10-14). Each account is its
           vendor's logo and its name; the last row is Add account, and adding
           opens, in the same rows and the same columns, the two kinds to pick

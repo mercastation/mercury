@@ -19,6 +19,8 @@ export function EngineLogo({ engine, size = 18 }: { engine: string; size?: numbe
   const fill = useId();
   if (engine === 'antigravity') return <svg className="engine-logo antigravity" width={size} height={size} viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd" aria-hidden="true"><path d={ANTIGRAVITY} /></svg>;
   if (engine === 'opencode') return <svg className="engine-logo opencode" width={size} height={size} viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd" aria-hidden="true"><path clipRule="evenodd" d={OPENCODE} /></svg>;
+  // Devin has no mark here: the diamond its Settings page is drawn with, in the text's colour.
+  if (engine === 'devin') return <svg className="engine-logo devin" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true"><path d="M12 4.5 19.5 12 12 19.5 4.5 12z" /><circle cx="12" cy="12" r="2" /></svg>;
   if (engine !== 'claude' && engine !== 'codex') return null;
   return engine === 'codex'
     ? <svg className="engine-logo codex" width={size} height={size} viewBox="0 0 24 24" fillRule="evenodd" aria-hidden="true">

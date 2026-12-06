@@ -288,9 +288,9 @@ export function cloudAccountsFrom(env: NodeJS.ProcessEnv = process.env) {
 
 // The cloud account that is this Mac's own account, which the app hands each
 // cloud run it starts (Supervisor#_cloudAccountEnv).
-export const CLOUD_ACCOUNT_ENV: Record<string, string> = { claude: 'AGENTBOX_CLOUD_CLAUDE_ACCOUNT', codex: 'AGENTBOX_CLOUD_CODEX_ACCOUNT', antigravity: 'AGENTBOX_CLOUD_ANTIGRAVITY_ACCOUNT' };
+export const CLOUD_ACCOUNT_ENV: Record<string, string> = { claude: 'AGENTBOX_CLOUD_CLAUDE_ACCOUNT', codex: 'AGENTBOX_CLOUD_CODEX_ACCOUNT', antigravity: 'AGENTBOX_CLOUD_ANTIGRAVITY_ACCOUNT', devin: 'AGENTBOX_CLOUD_DEVIN_ACCOUNT' };
 /** The agent's name in a sentence about its cloud sign-in. */
-export const cloudAgentName = (engine: string) => (engine === 'codex' ? 'Codex' : engine === 'antigravity' ? 'Antigravity' : 'Claude');
+export const cloudAgentName = (engine: string) => (engine === 'codex' ? 'Codex' : engine === 'antigravity' ? 'Antigravity' : engine === 'devin' ? 'Devin' : 'Claude');
 export function cloudAccountFrom(env: NodeJS.ProcessEnv = process.env, engine = 'claude') {
   return String(env?.[CLOUD_ACCOUNT_ENV[engine]] ?? '').trim() || null;
 }

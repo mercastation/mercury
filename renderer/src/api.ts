@@ -1935,7 +1935,7 @@ export const api = {
   },
 
   /** The cloud menu's sign-in for one account, made in the cloud: start, paste Claude's code, or cancel. */
-  async cloudSignIn(p: { action: 'start' | 'code' | 'cancel' | 'remove'; engine: 'claude' | 'codex' | 'antigravity'; key?: string | null; code?: string }): Promise<{ ok: boolean; key?: string | null; error?: string }> {
+  async cloudSignIn(p: { action: 'start' | 'code' | 'cancel' | 'remove'; engine: 'claude' | 'codex' | 'antigravity' | 'devin'; key?: string | null; code?: string }): Promise<{ ok: boolean; key?: string | null; error?: string }> {
     const zero = window.zero;
     if (!zero?.cloudSignIn) return { ok: false, error: RESTART_NOTE };
     return zero.cloudSignIn(p);

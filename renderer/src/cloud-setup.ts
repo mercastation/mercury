@@ -25,6 +25,8 @@ export const SETUP = {
   homeLede: 'Add the Claude or Codex account your agents run on.',
   // On a Mac that runs Antigravity too (status `kinds`).
   homeLedeThree: 'Add the Claude, Codex or Antigravity account agents use.',
+  // With Devin offered too, whose account serves Fusion's helpers.
+  homeLedeHelpers: 'Add the accounts your agents and their helpers use.',
   addClaude: 'Add Claude account',
   addCodex: 'Add Codex account',
   addOne: 'Add account',
@@ -35,11 +37,13 @@ export const SETUP = {
   planCodex: 'ChatGPT plan',
   kindAntigravity: 'Antigravity',
   planAntigravity: 'Google account',
+  kindDevin: 'Devin',
+  planDevin: 'For Fusion’s helpers',
   remove: 'Remove',
   sameAccount: 'The same Claude account as one above, so it adds nothing. Remove it and add a different one.',
   again: 'Sign in again',
   done: 'Done',
-  signInHead: (engine: CloudSignIn['engine'], as?: string | null) => (as ? `Sign in to ${as}` : engine === 'codex' ? 'Sign in to Codex' : engine === 'antigravity' ? 'Sign in to Antigravity' : 'Sign in to Claude'),
+  signInHead: (engine: CloudSignIn['engine'], as?: string | null) => (as ? `Sign in to ${as}` : `Sign in to ${kindName(engine)}`),
   openAgain: 'Open the page again',
   tryAgain: 'Try again',
   back: 'Back',
@@ -74,10 +78,10 @@ export const SETUP = {
 
 /** A kind of account, by name, and the plan it signs in with. */
 export function kindName(engine: CloudEngine): string {
-  return engine === 'codex' ? SETUP.kindCodex : engine === 'antigravity' ? SETUP.kindAntigravity : SETUP.kindClaude;
+  return engine === 'codex' ? SETUP.kindCodex : engine === 'antigravity' ? SETUP.kindAntigravity : engine === 'devin' ? SETUP.kindDevin : SETUP.kindClaude;
 }
 export function planName(engine: CloudEngine): string {
-  return engine === 'codex' ? SETUP.planCodex : engine === 'antigravity' ? SETUP.planAntigravity : SETUP.planClaude;
+  return engine === 'codex' ? SETUP.planCodex : engine === 'antigravity' ? SETUP.planAntigravity : engine === 'devin' ? SETUP.planDevin : SETUP.planClaude;
 }
 
 /** The kinds of account the screen offers to add: Claude and Codex, and Antigravity where this Mac runs it. */
@@ -164,7 +168,7 @@ export function newlyFailedSignIns(before: Set<string>, status: CloudStatus | nu
 export function signInView(s: CloudSignIn): { lead: string; busy: boolean; paste: boolean; codeToType: string | null } {
   // Whose page the sign-in is on: Antigravity's is Google's, and like
   // Claude's it ends on a code to copy back here.
-  const vendor = s.engine === 'claude' ? 'Claude' : s.engine === 'antigravity' ? 'Google' : 'OpenAI';
+  const vendor = s.engine === 'claude' ? 'Claude' : s.engine === 'antigravity' ? 'Google' : s.engine === 'devin' ? 'Devin' : 'OpenAI';
   if (s.state === 'starting') return { lead: `Opening ${vendor}’s sign-in…`, busy: true, paste: false, codeToType: null };
   if (s.state === 'needs-code') return { lead: `Approve on ${vendor}’s page, then copy the code it shows.`, busy: false, paste: true, codeToType: null };
   if (s.state === 'waiting' && !s.code) return { lead: 'Sign in with ChatGPT in your browser.', busy: true, paste: false, codeToType: null };

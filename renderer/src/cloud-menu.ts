@@ -14,7 +14,7 @@ export interface CloudMonth {
 }
 
 /** The agents the cloud can run, each signed in there on its own. */
-export type CloudEngine = 'claude' | 'codex' | 'antigravity';
+export type CloudEngine = 'claude' | 'codex' | 'antigravity' | 'devin';
 
 // A sign-in going on in the cloud (main/cloud/logins.mts). Claude: its page
 // opens, she copies the code it shows. Codex: OpenAI's page opens, she types
@@ -101,10 +101,10 @@ export interface CloudStatus {
   switched?: { from: string; to: string; until: number; why?: 'refused' } | null;
 }
 
-const agentName = (engine: CloudEngine) => (engine === 'codex' ? 'Codex' : engine === 'antigravity' ? 'Antigravity' : 'Claude Code');
+const agentName = (engine: CloudEngine) => (engine === 'codex' ? 'Codex' : engine === 'antigravity' ? 'Antigravity' : engine === 'devin' ? 'Devin' : 'Claude Code');
 const rebuildLine = (g: NonNullable<CloudStatus['versionGap']>) => `The cloud's ${agentName(g.engine)} is ${g.cloud}, this Mac's is ${g.mac}: rebuild the cloud image`;
 
-export const engineWord = (a: { engine: CloudEngine }) => (a.engine === 'codex' ? 'Codex' : a.engine === 'antigravity' ? 'Antigravity' : 'Claude');
+export const engineWord = (a: { engine: CloudEngine }) => (a.engine === 'codex' ? 'Codex' : a.engine === 'antigravity' ? 'Antigravity' : a.engine === 'devin' ? 'Devin' : 'Claude');
 
 const GOING = new Set(['starting', 'needs-code', 'waiting', 'checking']);
 export const signingIn = (s: CloudSignIn | null | undefined) => !!s && GOING.has(s.state);

@@ -664,6 +664,37 @@ export function devinTile(reading: AccountUsageReading | null | undefined, { ref
 }
 
 /**
+ * Devin's tiles with the cloud, drawn as Antigravity's are: this computer's
+ * Devin, tagged Cloud once its cloud login is there, with Add to cloud until
+ * then; any other cloud login a tile of its own. Devin holds one sign-in on a
+ * Mac, and the cloud's first Devin login stands for it (supervisor
+ * `_cloudAccountOfThisMac`). The cloud's Devin serves Fusion's helpers there.
+ */
+export function devinTiles(reading: AccountUsageReading | null | undefined, cloud: CloudStatus | null, { onCloudSignIn, refreshing = false }: {
+  onCloudSignIn?: (key: string | null, email: string | null) => void;
+  refreshing?: boolean;
+} = {}): PlaceAccount[] {
+  const tile = devinTile(reading, { refreshing });
+  const all = cloud?.setUp ? countedAccounts(cloud.accounts ?? []).filter((a) => a.engine === 'devin') : [];
+  const signedIn = !!reading && !reading.signedOut;
+  const mine = signedIn ? all[0] ?? null : null;
+  const broken = (a: { state?: string }) => a.state === 'broken';
+  const signIn = (word: string, key: string | null, who: string | null) => (onCloudSignIn ? { word, onUse: () => onCloudSignIn(key, who) } : null);
+  const here: PlaceAccount = {
+    ...tile,
+    places: cloud?.setUp && signedIn ? ['here', ...(mine && !broken(mine) ? ['cloud' as const] : [])] : [],
+    cloudAct: !cloud?.setUp || !signedIn ? null : mine && broken(mine) ? signIn('Sign in to cloud again', mine.key, mine.name ?? null) : !mine ? signIn('Add to cloud', null, null) : null,
+  };
+  const others: PlaceAccount[] = all.filter((a) => a !== mine).map((a) => ({
+    key: a.key, name: accountLabel(a, all), about: [],
+    places: broken(a) ? [] : ['cloud'],
+    cloudAct: broken(a) ? signIn('Sign in to cloud again', a.key, a.name ?? null) : null,
+    meters: false,
+  }));
+  return [here, ...others];
+}
+
+/**
  * A Claude account's one tile, wherever it is signed in (`accountsOnce`). The
  *  line under the name is the plan and, once a cloud is set up, a tag for each
  *  place the account works. The cloud cannot borrow this computer's login, so
@@ -1935,7 +1966,7 @@ export function Settings({ look, onSetLook, onSkyTheme, tune, onSetTune, onReset
   /** The cloud, when this Mac is set up for it: its own logins are listed on the agent's page. */
   cloud?: CloudStatus | null;
   /** Signs a Claude (or, named, a Codex or an Antigravity) account in to the cloud (a login's key to sign it in again), on the cloud's own screen. */
-  onCloudSignIn?: (key: string | null, email: string | null, engine?: 'claude' | 'codex' | 'antigravity') => void;
+  onCloudSignIn?: (key: string | null, email: string | null, engine?: 'claude' | 'codex' | 'antigravity' | 'devin') => void;
   /** Agentbox Cloud's plans, where this copy offers it: the Cloud page. */
   /** `teamPlan`: a team's own Plan and Billing page, handed in like `teamPane` so this screen holds no team code. */
   cloudPlans?: { signedIn: boolean; onSignIn: () => void; teamPlan?: (page: TeamPlanPage) => ReactNode; teamPro?: StartTeamPro | null } | null;
@@ -2581,8 +2612,11 @@ export function Settings({ look, onSetLook, onSkyTheme, tune, onSetTune, onReset
   const devinPage = () => {
     const snapDevin = usageReadings.find((r) => r.engine === 'devin');
     const reading = newerPlanReading(devinReading, snapDevin);
-    const tile = devinTile(reading, { refreshing: devinRefreshing });
-    const checked = tile.checkedAt ? usageCheckedAt(tile.checkedAt, now) : '';
+    const tiles = devinTiles(reading, cloud, {
+      onCloudSignIn: onCloudSignIn ? (key, email) => onCloudSignIn(key, email, 'devin') : undefined,
+      refreshing: devinRefreshing,
+    });
+    const checked = tiles[0].checkedAt ? usageCheckedAt(tiles[0].checkedAt, now) : '';
     return (
       <Page title="Devin">
         <Place
@@ -2594,7 +2628,7 @@ export function Settings({ look, onSetLook, onSkyTheme, tune, onSetTune, onReset
               <button type="button" className="set-ghost" disabled={devinRefreshing} onClick={() => void readDevinUsage(true)}>{devinRefreshing ? 'Refreshing…' : 'Refresh'}</button>
             </span>
           )}
-          accounts={[tile]}
+          accounts={tiles}
           now={now}
         />
       </Page>

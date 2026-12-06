@@ -91,6 +91,11 @@ RUN cd /opt/agentbox/browser \
 COPY browser /opt/agentbox/browser
 RUN chmod -R a+rX /opt/agentbox/browser
 
+# FUSION'S HELPERS in a cloud run (main/cloud/roles.mts): the Mac's own roles
+# code, copied into roles/ by scripts/sandbox-roles.mjs, Node's modules only.
+COPY roles /opt/agentbox/roles
+RUN chmod -R a+rX /opt/agentbox/roles
+
 COPY server.mjs mcp-stub.mjs usage.mjs memory-guard.mjs machine.mjs sudo.mjs key-names.mjs /opt/agentbox/
 RUN chmod 755 /opt/agentbox/sudo.mjs && ln -s /opt/agentbox/sudo.mjs /usr/local/bin/sudo
 
