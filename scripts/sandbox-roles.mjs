@@ -3,7 +3,7 @@
 // The image is built from cloud/sandbox alone, so the files a cloud run's roles
 // server runs (mcp/roles-cloud-host.mts and what it imports) are copied into
 // cloud/sandbox/roles at the same paths. They use Node's own modules only.
-// Run this after changing any of them; tests/the-cloud-runs-the-macs-own-roles-code
+// Run this after changing any of them; tests/a-fusion-thread-in-the-cloud-has-its-helpers-there
 // fails until you do.
 //
 //   node scripts/sandbox-roles.mjs

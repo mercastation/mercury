@@ -187,7 +187,10 @@ if (name === 'claude' && args[0] === 'setup-token') {
   // As Devin CLI 3000.14 does in a terminal (measured 2026-12-05): the link,
   // the pasted code and Enter, then its key under XDG_DATA_HOME and exit 0, or
   // a refused exchange and exit 1.
-  process.stdout.write('Visit \x1b]8;;https://app.devin.ai/auth/cli/continue?state=s&prompt=select_account&code_challenge=c&code_challenge_method=S256&cli_pkce_marker=1\x1b\\https://app.devin.ai/auth/cli/continue?state=s&prompt=select_account&code_challenge=c&code_challenge_method=S256&cli_pkce_marker=1\x1b]8;;\x1b\\ to sign in, then copy the code and paste it below.\n\n');
+  const link = 'https://app.devin.ai/auth/cli/continue?state=s&prompt=select_account&code_challenge=c&code_challenge_method=S256&cli_pkce_marker=1';
+  const said = `Visit \x1b]8;;${link}\x1b\\${link}\x1b]8;;\x1b\\ to sign in, then copy the code and paste it below.\n\n`;
+  // devin-split: the line arrives in two reads, cut inside the hyperlink code.
+  if (mode === 'devin-split') { process.stdout.write(said.slice(0, 40)); setTimeout(() => process.stdout.write(said.slice(40)), 80); } else process.stdout.write(said);
   let got = '';
   process.stdin.on('data', (d) => {
     got += String(d);

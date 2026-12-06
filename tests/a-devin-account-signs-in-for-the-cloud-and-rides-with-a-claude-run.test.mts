@@ -94,6 +94,13 @@ describe('signing in to Devin in the cloud', () => {
     expect(JSON.stringify(await allEvents())).not.toContain(DEVIN_KEY);
   });
 
+  it('sends the link whole when the line comes in two reads cut inside the terminal’s hyperlink code', async () => {
+    makeSandbox('devin-split');
+    await sandbox!.handle({ action: 'signin', runId: 'si-s', engine: 'devin', saveUrl: `${base}/login-devin` });
+    const asks = await askedForCode();
+    expect(asks!.url).toBe('https://app.devin.ai/auth/cli/continue?state=s&prompt=select_account&code_challenge=c&code_challenge_method=S256&cli_pkce_marker=1');
+  });
+
   it('says Devin did not take a wrong code, and keeps nothing', async () => {
     makeSandbox();
     await sandbox!.handle({ action: 'signin', runId: 'si-b', engine: 'devin', saveUrl: `${base}/login-devin` });

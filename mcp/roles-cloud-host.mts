@@ -9,7 +9,7 @@
 // carried) work in the run's own folder.
 //
 // Copied into the sandbox image with the files it imports (cloud/sandbox/roles,
-// tests/the-cloud-runs-the-macs-own-roles-code), and started by Claude Code
+// tests/a-fusion-thread-in-the-cloud-has-its-helpers-there), and started by Claude Code
 // there as the run's roles server (main/cloud/roles.mts).
 import fs from 'node:fs';
 import os from 'node:os';

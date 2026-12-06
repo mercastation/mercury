@@ -202,7 +202,9 @@ const AGY_LOGIN_CAP = 4 * 1024 * 1024;
 // Enter, then its key in $XDG_DATA_HOME/devin/credentials.toml and exit 0, or
 // "Failed to exchange code" and exit 1. Through a plain pipe it reads no code
 // at all ("user canceled"), so it gets a terminal, as Claude's does.
-const DEVIN_SIGNIN_URL = /(https:\/\/app\.devin\.ai\/auth\/cli\/continue\?[^\s"'<>]+)\s/;
+// The link is also inside a terminal hyperlink code, which a read split mid-code
+// leaves unstripped: so no escape or backslash is ever part of the link.
+const DEVIN_SIGNIN_URL = /(https:\/\/app\.devin\.ai\/auth\/cli\/continue\?[^\s"'<>\x1b\\]+)\s/;
 const DEVIN_LOGGED_IN = /^\s*Logged in\b/m;
 const DEVIN_EMAIL = /^\s*Email:\s+(\S+@\S+)\s*$/m;
 // Where a login is kept under its home, and laid back under a run's.
@@ -1109,8 +1111,11 @@ export function createSandbox({
     const agyHome = r.spec.env?.AGENTBOX_AGY_HOME ? at(r.spec.env.AGENTBOX_AGY_HOME) : null;
     const secrets = [];
     const tops = new Set();
-    for (const [rel, b64] of entries) {
+    // Every name checked before anything is written, so a refused one leaves no file behind unhidden.
+    for (const [rel] of entries) {
       if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(rel) || rel.split('/').some((p) => p === '..' || p === '.')) throw new Error('the saved Antigravity sign-in names a file outside its home');
+    }
+    for (const [rel, b64] of entries) {
       const body = Buffer.from(String(b64), 'base64');
       const targets = [path.join(home, rel), ...(agyHome && rel.startsWith('.gemini/') ? [path.join(agyHome, rel.slice('.gemini/'.length))] : [])];
       for (const target of targets) {

@@ -677,9 +677,11 @@ export function devinTiles(reading: AccountUsageReading | null | undefined, clou
   const tile = devinTile(reading, { refreshing });
   const all = cloud?.setUp ? countedAccounts(cloud.accounts ?? []).filter((a) => a.engine === 'devin') : [];
   const signedIn = !!reading && !reading.signedOut;
-  const mine = signedIn ? all[0] ?? null : null;
   const broken = (a: { state?: string }) => a.state === 'broken';
-  const signIn = (word: string, key: string | null, who: string | null) => (onCloudSignIn ? { word, onUse: () => onCloudSignIn(key, who) } : null);
+  const mine = signedIn ? all.find((a) => !broken(a)) ?? all[0] ?? null : null;
+  // Only a cloud whose image can sign Devin in offers it (supervisor `_cloudKinds`).
+  const offered = !!cloud?.setUp && !!cloud.kinds?.includes('devin');
+  const signIn = (word: string, key: string | null, who: string | null) => (onCloudSignIn && offered ? { word, onUse: () => onCloudSignIn(key, who) } : null);
   const here: PlaceAccount = {
     ...tile,
     places: cloud?.setUp && signedIn ? ['here', ...(mine && !broken(mine) ? ['cloud' as const] : [])] : [],

@@ -16,7 +16,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { CLOUD_ROLES_HOST, ROLES_SERVER, helperLoginsWanted, rolesForTheCloud } from '../main/cloud/roles.mts';
 import { loginsCarriedBy } from '../main/cloud/run-cli.mts';
-import { recordCloudLogin } from '../main/cloud/logins.mts';
+import { markCloudLogin, recordCloudLogin } from '../main/cloud/logins.mts';
 import { Supervisor } from '../main/supervisor.mts';
 import { ROLES_FILES, SANDBOX_ROLES } from '../scripts/sandbox-roles.mjs';
 import { defaultModelRoles } from '../shared/model-roles.mts';
@@ -199,9 +199,12 @@ describe('the app\'s side', () => {
     engineChoices: () => [{ id: 'claude' }, { id: 'codex' }],
   });
 
-  it('offers a Devin account for the cloud where this Mac has Devin', () => {
-    expect(Object.assign(supervisor(), { _devinHere: () => true })._cloudKinds()).toEqual(['claude', 'codex', 'devin']);
-    expect(Object.assign(supervisor(), { _devinHere: () => false })._cloudKinds()).toEqual(['claude', 'codex']);
+  it('offers a Devin account for the cloud where this Mac has Devin and the image can sign it in', () => {
+    const kinds = (here: boolean, image: boolean) => Object.assign(supervisor(), { _devinHere: () => here, _imageSignsDevinIn: () => image })._cloudKinds();
+    expect(kinds(true, true)).toEqual(['claude', 'codex', 'devin']);
+    expect(kinds(false, true)).toEqual(['claude', 'codex']);
+    // An image older than Devin's sign-in refuses it, and trying again would never help.
+    expect(kinds(true, false)).toEqual(['claude', 'codex']);
   });
 
   it('lists the Devin accounts added for the cloud, and hands a run the one that is this Mac\'s', () => {
@@ -209,6 +212,13 @@ describe('the app\'s side', () => {
     const sup = supervisor();
     expect(sup._cloudAccounts().filter((a) => a.engine === 'devin')).toEqual([expect.objectContaining({ engine: 'devin', key: 'acct-d', name: 'person@example.com', ready: true })]);
     expect(sup._cloudAccountEnv().AGENTBOX_CLOUD_DEVIN_ACCOUNT).toBe('acct-d');
+  });
+
+  it('hands a run a working Devin login before a broken one added first', () => {
+    recordCloudLogin('devin', 'acct-d', { id: 'd1', email: 'person@example.com' }, { home: tmp });
+    recordCloudLogin('devin', 'acct-e', { id: 'e1', email: 'person@example.com' }, { home: tmp });
+    markCloudLogin('devin', 'acct-d', 'd1', { broken: 'missing' }, { home: tmp });
+    expect(supervisor()._cloudAccountEnv().AGENTBOX_CLOUD_DEVIN_ACCOUNT).toBe('acct-e');
   });
 
   it('starts a Devin sign-in as Devin\'s, not as Claude\'s', async () => {
@@ -227,7 +237,7 @@ describe('the app\'s side', () => {
 });
 
 describe('the Devin page with a cloud', () => {
-  const cloud = (accounts: unknown[] = []) => ({ setUp: true, mode: 'all', accounts }) as unknown as CloudStatus;
+  const cloud = (accounts: unknown[] = [], kinds = ['claude', 'codex', 'devin']) => ({ setUp: true, mode: 'all', accounts, kinds }) as unknown as CloudStatus;
   const reading = { profile: 'default', account: 'A Person', plan: 'Pro', limits: [], at: 1 };
   const asked: unknown[] = [];
   const onCloudSignIn = (key: string | null, email: string | null) => { asked.push([key, email]); };
@@ -248,9 +258,10 @@ describe('the Devin page with a cloud', () => {
     expect(broken.cloudAct?.word).toBe('Sign in to cloud again');
   });
 
-  it('offers nothing for the cloud where none is set up, or while Devin is signed out here', () => {
+  it('offers nothing for the cloud where none is set up, while Devin is signed out here, or where the image cannot sign Devin in', () => {
     expect(devinTiles(reading, null, { onCloudSignIn })[0].cloudAct).toBeNull();
     expect(devinTiles({ profile: 'default', signedOut: true }, cloud(), { onCloudSignIn })[0].cloudAct).toBeNull();
+    expect(devinTiles(reading, cloud([], ['claude', 'codex']), { onCloudSignIn })[0].cloudAct).toBeNull();
   });
 
   it('names Devin\'s page and its use on the cloud setup screen', () => {

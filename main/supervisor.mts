@@ -7245,7 +7245,10 @@ export class Supervisor {
   _cloudAccountOfThisMac(engine: string = DEFAULT_ENGINE): string | null {
     // Devin is no thread engine, so `engineOf` would read it as Claude, and it
     // has one sign-in on a Mac, which the cloud's first Devin login stands for.
-    if (engine === 'devin') return listCloudLogins('devin', { home: this.config.home }).find((r) => !r.duplicateOf)?.key ?? null;
+    if (engine === 'devin') {
+      const devin = listCloudLogins('devin', { home: this.config.home }).filter((r) => !r.duplicateOf);
+      return (devin.find((r) => !r.broken) ?? devin[0])?.key ?? null;
+    }
     const which = engineOf(engine);
     const profile = this._profilesFor(which)[0];
     if (!profile) return null;
@@ -7324,9 +7327,14 @@ export class Supervisor {
   // always, and Antigravity only where this Mac runs it, since a cloud account
   // of an engine this Mac never starts would never be used. Devin is no thread
   // engine: its account serves Fusion's helpers, so it is offered where this
-  // Mac has Devin's CLI.
+  // Mac has Devin's CLI and the cloud image said it can sign Devin in.
   _cloudKinds(): string[] {
-    return [DEFAULT_ENGINE, 'codex', ...(this.engineChoices().some((e) => e.id === 'antigravity') ? ['antigravity'] : []), ...(this._devinHere() ? ['devin'] : [])];
+    return [DEFAULT_ENGINE, 'codex', ...(this.engineChoices().some((e) => e.id === 'antigravity') ? ['antigravity'] : []), ...(this._devinHere() && this._imageSignsDevinIn() ? ['devin'] : [])];
+  }
+
+  _imageSignsDevinIn(): boolean {
+    const config = readCloudConfig(process.env, this.config.home);
+    return !!config && imageCapsToTry(config, process.env, this.config.home).includes('devin');
   }
 
   _devinHere(): boolean {
