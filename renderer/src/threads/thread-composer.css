@@ -386,6 +386,12 @@ body:has(.artifact-view, .picture-view, .file-sheet) .modal-backdrop.tc-veil { z
 /* One line always: fit-row.ts hides the least needed parts until it fits. */
 .tc-inline .tc-bar.tc-fit { flex-wrap: nowrap; }
 .tc-inline .tc-bar.tc-fit [data-dropped] { display: none; }
+/* The new-thread card folds instead (fit-row.ts FOLD_ORDER): a chip keeps its
+   button and icon, its words stay for screen readers, and the key hint goes. */
+.tc-card:not(.tc-inline) .tc-bar.tc-fit kbd[data-dropped] { display: none; }
+.tc-card:not(.tc-inline) .tc-bar.tc-fit [data-dropped] > .tc-chip,
+.tc-card:not(.tc-inline) .tc-bar.tc-fit .tc-chip[data-dropped] { width: 28px; padding: 0; justify-content: center; }
+.tc-card:not(.tc-inline) .tc-bar.tc-fit [data-dropped] :is(.tc-chip-text, .tc-chip-name) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tc-inline .tc-note, .tc-inline .attach-row { padding: 12px 0 0; }
 .tc-inline .tc-word-text { text-decoration: none; }
 .tc-inline .tc-menu { top: calc(100% + 8px); bottom: auto; left: 0; }

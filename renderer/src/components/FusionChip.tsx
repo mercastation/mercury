@@ -14,11 +14,14 @@ export function FusionChip({
   onToggle,
   title,
   labelClassName = 'tc-chip-label',
+  drop,
 }: {
   active: boolean;
   onToggle: () => void;
   title?: string;
   labelClassName?: string;
+  /** Its rank in a row that folds to fit (threads/fit-row.ts). */
+  drop?: number;
 }) {
   const resolvedTitle = title ?? (active
     ? 'Modo Fusion ativo nesta thread (clique para desativar)'
@@ -29,6 +32,7 @@ export function FusionChip({
       className={`tc-chip tc-fusion${active ? ' is-on' : ''}`}
       aria-pressed={active}
       title={resolvedTitle}
+      data-drop={drop}
       onClick={onToggle}
     >
       <FusionGlyph />

@@ -6,6 +6,13 @@ export const DROP_ORDER = ['priority', 'send-keys', 'out-when', 'model', 'to', '
 export type Droppable = typeof DROP_ORDER[number];
 export const dropRank = (name: Droppable) => DROP_ORDER.indexOf(name) + 1;
 
+/** What the new-thread card folds when its row does not fit, least needed first:
+ *  a chip keeps its button and loses its words, the key hint goes. The project
+ *  and Send never fold. Same `data-drop` marks; the card's styles fold. */
+export const FOLD_ORDER = ['priority', 'send-keys', 'demand', 'fusion', 'sees', 'branch'] as const;
+export type Foldable = typeof FOLD_ORDER[number];
+export const foldRank = (name: Foldable) => FOLD_ORDER.indexOf(name) + 1;
+
 interface Part { getAttribute(name: string): string | null; setAttribute(name: string, value: string): void; removeAttribute(name: string): void }
 interface Row { readonly scrollWidth: number; readonly clientWidth: number; querySelectorAll(selector: string): ArrayLike<Part> }
 

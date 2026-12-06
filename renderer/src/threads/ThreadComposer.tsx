@@ -72,7 +72,7 @@ import { readRule, repeatsLine } from '../format';
 import { fitMenu } from '../keep-in-window';
 import { ModelMenu } from './ModelMenu';
 import { OutUntil } from '../components/OutUntil';
-import { dropRank, useFitRow } from './fit-row';
+import { dropRank, foldRank, useFitRow } from './fit-row';
 import { useThreadMentions } from '../components/ThreadMentions';
 import {
   agentChoices, toOffered, autoOffered,
@@ -645,7 +645,7 @@ export function ThreadComposer({
   // down twice on the old card; only a name that really overflows fades.
   const projName = useRef<HTMLSpanElement>(null);
   const fitBar = useRef<HTMLDivElement>(null);
-  useFitRow(fitBar, inline);
+  useFitRow(fitBar, true);
   const [projCut, setProjCut] = useState(false);
   useLayoutEffect(() => {
     const el = projName.current;
@@ -1193,7 +1193,7 @@ export function ThreadComposer({
      the bars below: two copies of the same four words is how the composer and
      the reply dock drifted apart the first time (components/Priority.tsx). */
   const priorityChip = (
-    <span className="tc-anchor" ref={anchor('priority')} data-drop={inline ? dropRank('priority') : undefined}>
+    <span className="tc-anchor" ref={anchor('priority')} data-drop={inline ? dropRank('priority') : foldRank('priority')}>
       <button type="button" data-trigger className={`tc-chip ${open === 'priority' ? 'open' : ''}${prio === null ? ' tc-at-rest' : ''}`} title={quiet ? `Priority: ${choiceLabelOf(prio)}` : 'Priority'}
         aria-haspopup="listbox" aria-expanded={open === 'priority'} onClick={() => toggle('priority')} onKeyDown={triggerKeys('priority')}>
         <PrioGlyph id={prio} /><span className="tc-chip-text">{choiceLabelOf(prio)}</span>
@@ -1205,7 +1205,7 @@ export function ThreadComposer({
   const demandsHere = product ? demandChoices(demands ?? [], product.slug) : [];
   const demandPicked = demandsHere.find((d) => d.id === demandPick) ?? null;
   const demandChip = demandsHere.length > 0 && (
-    <span className="tc-anchor tc-demand" ref={anchor('demand')}>
+    <span className="tc-anchor tc-demand" ref={anchor('demand')} data-drop={inline ? undefined : foldRank('demand')}>
       <button type="button" data-trigger className={`tc-chip ${open === 'demand' ? 'open' : ''}`} title="Demand"
         aria-haspopup="listbox" aria-expanded={open === 'demand'} onClick={() => toggle('demand')} onKeyDown={triggerKeys('demand')}>
         <DemandGlyph /><span className="tc-chip-name">{demandPicked?.name ?? AGENT_DECIDES.label}</span>
@@ -1474,7 +1474,7 @@ export function ThreadComposer({
   // One copy of each piece the bars draw, so Home's and the pop-up's cannot drift apart.
   const fieldNode = (label: string) => fields.find((f) => f.label === label)?.node ?? null;
   const seesChip = (sees: Visibility) => (
-    <span className="tc-anchor" ref={anchor('visibility')}>
+    <span className="tc-anchor" ref={anchor('visibility')} data-drop={inline ? undefined : foldRank('sees')}>
       <button type="button" data-trigger className={`tc-chip ${open === 'visibility' ? 'open' : ''}${picked === null ? ' tc-at-rest' : ''}`} title="Who sees it"
         aria-haspopup="listbox" aria-expanded={open === 'visibility'} onClick={() => toggle('visibility')} onKeyDown={triggerKeys('visibility')}>
         {sees === 'private' ? <LockIcon /> : <PeopleIcon />}
@@ -1502,14 +1502,14 @@ export function ThreadComposer({
   const sendSolo = (
     <span className="tc-send solo">
       <button type="button" className="tc-send-main" disabled={!canSend} onClick={() => void send()} title={`Send · ${SEND}`}>
-        Send <kbd data-drop={inline ? dropRank('send-keys') : undefined}>{SEND}</kbd>
+        Send <kbd data-drop={inline ? dropRank('send-keys') : foldRank('send-keys')}>{SEND}</kbd>
       </button>
     </span>
   );
   const sendSplit = (
     <span className="tc-send" ref={anchor('later')}>
       <button type="button" className="tc-send-main" disabled={!canSend} onClick={() => void send()} title={refusal ?? stopper?.reason ?? outNote ?? `Send · ${SEND}`}>
-        Send <kbd data-drop={inline ? dropRank('send-keys') : undefined}>{SEND}</kbd>
+        Send <kbd data-drop={inline ? dropRank('send-keys') : foldRank('send-keys')}>{SEND}</kbd>
       </button>
       {/* A picked time is said here, on the half that changes it. */}
       <button type="button" data-trigger className={`tc-send-caret${when ? ' set' : ''}`} disabled={sending}
@@ -1537,6 +1537,7 @@ export function ThreadComposer({
       onToggle={() => { setFusionTouched(true); setFusion((v) => !v); }}
       title={fusion ? 'Modo Fusion ativo: esta thread delega para os papéis especialistas' : 'Ativar modo Fusion nesta thread'}
       labelClassName="tc-chip-text"
+      drop={inline ? undefined : foldRank('fusion')}
     />
   );
 
@@ -1715,7 +1716,7 @@ export function ThreadComposer({
             )}
             <span className="tc-send solo">
               <button type="button" className="tc-send-main" disabled={!text.trim() || sending} onClick={() => void send()} title={`Send · ${SEND}`}>
-                Send <kbd data-drop={inline ? dropRank('send-keys') : undefined}>{SEND}</kbd>
+                Send <kbd data-drop={inline ? dropRank('send-keys') : foldRank('send-keys')}>{SEND}</kbd>
               </button>
             </span>
           </div>
@@ -1724,7 +1725,7 @@ export function ThreadComposer({
             {headChips}
             {projectChip}
             {branch && (
-              <span className="tc-anchor" ref={anchor('branch')}>
+              <span className="tc-anchor" ref={anchor('branch')} data-drop={inline ? undefined : foldRank('branch')}>
                 <button type="button" data-trigger className={`tc-chip ${open === 'branch' ? 'open' : ''}`} title="The branch it starts from"
                   aria-haspopup="listbox" aria-expanded={open === 'branch'} onClick={() => toggle('branch')} onKeyDown={triggerKeys('branch')}>
                   <BranchIcon /><span className="tc-chip-name">{branch.shown}</span>
