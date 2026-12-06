@@ -452,6 +452,38 @@ Google sign-in:
   image installs the newest agy when it is built, and nothing compares it with
   the computer's (shared/cloud-versions.mts covers Claude Code and Codex).
 
+## Fusion's helpers in the cloud, and Devin's account there
+
+Devin is no thread engine: it is one of the CLIs Fusion's helpers run on
+(`ask_role`, mcp/core/roles.mts). Measured on Devin CLI 3000.14 (2026-12-05):
+
+- **Its login** is one file, `$XDG_DATA_HOME/devin/credentials.toml`
+  (`~/.local/share/devin` when unset), holding `windsurf_api_key` and three
+  addresses. `devin auth login --force-manual-token-flow` prints a link to
+  app.devin.ai, reads the pasted code, writes that file and exits 0, or says
+  `Failed to exchange code` and exits 1. It reads the code only in a terminal:
+  through a plain pipe it answers `user canceled` at once. `devin auth status`
+  exits 0 signed in or out, and says `Logged in` with an `Email:` line, or
+  `Not logged in`. Linux builds (x86_64 and aarch64, musl, ~95 MB) are in
+  `https://static.devin.ai/cli/current/manifest.json` with their SHA-256.
+- **In the cloud** the sign-in runs in a sandbox as Claude's does (a terminal,
+  the code then Enter), and only that file is kept; its key counts as the
+  secret. The cloud setup offers a Devin account where this Mac has Devin's
+  CLI; the cloud's first Devin login stands for this Mac's one.
+- **The helpers in a cloud run.** The store answers a cloud run from the Mac,
+  and a helper started there would work on the Mac's copy of the folder, so
+  the store leaves the role tools out in the cloud. A Fusion thread's Claude
+  run gets its own roles server in the sandbox instead
+  (mcp/roles-cloud-host.mts, copied into the image by
+  scripts/sandbox-roles.mjs), allowed as the store is, on the image's `roles`
+  cap. The run carries the Devin and Antigravity sign-ins its enabled helpers
+  use (beside Codex's, which a Claude run always carried), on the image's
+  `devin` cap, and a Claude helper keeps the run's own Claude sign-in
+  (`CLAUDE_CODE_OAUTH_TOKEN`, the person's subscription). The helpers'
+  conversation log stays in the sandbox, so the Mac's live line does not show
+  a cloud thread's helpers. Codex and Antigravity threads in the cloud get no
+  helpers.
+
 The useful precedent from T3 Code is an adapter between provider behavior and
 orchestration. Herdr keeps agents in normal terminals and uses detection
 manifests or reported states; Mercury continues to use structured protocols.
