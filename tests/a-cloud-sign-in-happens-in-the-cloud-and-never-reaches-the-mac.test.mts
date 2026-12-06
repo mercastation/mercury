@@ -396,10 +396,11 @@ describe('a Claude run that carries the Codex login', () => {
     expect(events.some((e) => e.kind === 'login')).toBe(false);
   });
 
-  it('is refused for anything but a Codex login carried by a Claude run', async () => {
+  // Since 2026-12-05 a Claude run also carries Devin and Antigravity logins, for Fusion's helpers.
+  it('is refused for anything but a Codex, Devin or Antigravity login carried by a Claude run', async () => {
     makeSandbox();
     const start = (extra) => sandbox.handle({ action: 'start', runId: 'r-x', cwd: tmp, branch: 'b', argv: ['true'], ...extra });
-    const refused = { ok: false, error: 'bad-start', message: expect.stringMatching(/Codex login/) };
+    const refused = { ok: false, error: 'bad-start', message: expect.stringMatching(/logins/) };
     expect(await start({ login: { engine: 'claude', url: `${base}/login` }, also: [{ engine: 'claude', url: `${base}/login` }] })).toMatchObject(refused);
     expect(await start({ login: { engine: 'codex', url: `${base}/login` }, also: carry() })).toMatchObject(refused);
     expect(await start({ login: { engine: 'claude', url: `${base}/login` }, also: [{ engine: 'codex' }] })).toMatchObject(refused);
