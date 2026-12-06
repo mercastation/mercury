@@ -15,7 +15,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createSandbox, pickBaseEnv, devinLoginSecrets, DEVIN_CREDENTIALS } from '../cloud/sandbox/server.mjs';
+import { createSandbox, pickBaseEnv, devinLoginSecrets, DEVIN_CREDENTIALS, CLAUDE_TOKEN_FOR_HELPERS } from '../cloud/sandbox/server.mjs';
 import { DEVIN_KEY, TOKEN } from './fixtures/cloud/fake-vendor-cli.mjs';
 
 const FAKE = fileURLToPath(new URL('./fixtures/cloud/fake-vendor-cli.mjs', import.meta.url));
@@ -160,6 +160,10 @@ describe('a Claude run carrying the Devin sign-in kept in the cloud', () => {
     expect(out.caps).toContain('devin');
     await until(async () => files.has('/done.json') || (await allEvents()).some((e) => e.kind === 'state' && e.state === 'failed'), 'the results');
     expect(fs.readFileSync(path.join(tmp, 'vm', process.env.HOME!, DEVIN_CREDENTIALS), 'utf8')).toBe(credentials);
+    // The run's own Claude sign-in, for a Claude helper: Claude Code keeps it from its tool servers.
+    const forHelpers = path.join(tmp, 'vm', process.env.HOME!, CLAUDE_TOKEN_FOR_HELPERS);
+    expect(fs.readFileSync(forHelpers, 'utf8')).toBe(TOKEN);
+    expect(fs.statSync(forHelpers).mode & 0o777).toBe(0o600);
     const events = await allEvents();
     expect(events.filter((e) => e.kind === 'stdout').map((e) => Buffer.from(e.data!, 'base64').toString()).join('')).toContain('windsurf_api_key');
     expect(JSON.stringify(events)).not.toContain(DEVIN_KEY);

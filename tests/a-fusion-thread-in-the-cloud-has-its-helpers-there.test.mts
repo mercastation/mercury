@@ -19,6 +19,8 @@ import { loginsCarriedBy } from '../main/cloud/run-cli.mts';
 import { markCloudLogin, recordCloudLogin } from '../main/cloud/logins.mts';
 import { Supervisor } from '../main/supervisor.mts';
 import { ROLES_FILES, SANDBOX_ROLES } from '../scripts/sandbox-roles.mjs';
+import { CLAUDE_TOKEN_FOR_HELPERS } from '../mcp/roles-cloud-host.mts';
+import { CLAUDE_TOKEN_FOR_HELPERS as SANDBOX_CLAUDE_TOKEN } from '../cloud/sandbox/server.mjs';
 import { defaultModelRoles } from '../shared/model-roles.mts';
 import { devinTiles } from '../renderer/src/components/Settings.tsx';
 import { SETUP, kindName, planName, signInView } from '../renderer/src/cloud-setup.ts';
@@ -150,6 +152,33 @@ describe('the helpers\' server in the sandbox', () => {
     const [, , asked] = await talk(env, [{ name: 'ask_role', arguments: { role: 'architect', message: 'Pure or not?' } }]);
     expect(JSON.parse(asked.result.content[0].text)).toMatchObject({ role: 'architect', engine: 'claude', reply: 'Keep the parser pure.' });
     expect(f.seen('claude')).toMatchObject({ token, apiKey: null, cwd: work });
+  });
+
+  // Seen in a real cloud run (2026-12-05): the helper answered "Not logged in".
+  // Claude Code hands its tool servers every variable but CLAUDE_CODE_OAUTH_TOKEN,
+  // so the sandbox lays the run's token in a file only the agent reads.
+  it('finds the run\'s Claude sign-in in the sandbox\'s file when Claude Code kept it from the server', async () => {
+    const f = fakes();
+    const work = path.join(tmp, 'work');
+    fs.mkdirSync(work);
+    const home = path.join(tmp, 'home');
+    const token = 'sk-ant-oat01-' + 'F'.repeat(40); // public-check: allow (made up)
+    fs.mkdirSync(path.join(home, path.dirname(CLAUDE_TOKEN_FOR_HELPERS)), { recursive: true });
+    fs.writeFileSync(path.join(home, CLAUDE_TOKEN_FOR_HELPERS), `${token}\n`, { mode: 0o600 });
+    const env = { PATH: process.env.PATH, HOME: home, ZERO_CWD: work, ZERO_ROLES: fusion({ devinBin: f.devinBin, claudeBin: f.claudeBin }) };
+    const [, , architect, explorer] = await talk(env, [
+      { name: 'ask_role', arguments: { role: 'architect', message: 'Pure or not?' } },
+      { name: 'ask_role', arguments: { role: 'explorer', message: 'Which files?' } },
+    ]);
+    expect(architect.result.isError).toBeUndefined();
+    expect(explorer.result.isError).toBeUndefined();
+    expect(f.seen('claude').token).toBe(token);
+    // Only a Claude helper is given it.
+    expect(f.seen('devin').token).toBeNull();
+  });
+
+  it('lays the token where the server reads it, the same place on both sides', () => {
+    expect(CLAUDE_TOKEN_FOR_HELPERS).toBe(SANDBOX_CLAUDE_TOKEN);
   });
 
   it('says why a helper could not run, as the tool\'s error', async () => {

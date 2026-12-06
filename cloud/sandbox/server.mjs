@@ -209,6 +209,11 @@ const DEVIN_LOGGED_IN = /^\s*Logged in\b/m;
 const DEVIN_EMAIL = /^\s*Email:\s+(\S+@\S+)\s*$/m;
 // Where a login is kept under its home, and laid back under a run's.
 export const DEVIN_CREDENTIALS = '.local/share/devin/credentials.toml';
+// THE RUN'S CLAUDE SIGN-IN FOR FUSION'S CLAUDE HELPERS, under the agent's home.
+// Claude Code hands its tool servers its environment but not
+// CLAUDE_CODE_OAUTH_TOKEN (measured on 2.1.331: every other variable came
+// through), so the roles server (mcp/roles-cloud-host.mts) reads it here.
+export const CLAUDE_TOKEN_FOR_HELPERS = '.config/agentbox/claude-token';
 // A code is taken only once something ends it: `WY6D-YCCO` read a moment
 // before its last letter arrived is not the code.
 const CODEX_DEVICE_CODE = /\b([A-Z0-9]{4}-[A-Z0-9]{4,6})\s/;
@@ -1085,6 +1090,7 @@ export function createSandbox({
       if (!login.token) throw new Error('the saved Claude sign-in is empty');
       r.secrets = [login.token];
       r.secretEnv = { CLAUDE_CODE_OAUTH_TOKEN: login.token };
+      await placeClaudeTokenForHelpers(login.token);
       return;
     }
     const tokens = login.auth?.tokens || {};
@@ -1159,6 +1165,15 @@ export function createSandbox({
         if (runAs) await sh('chown', ['-R', `${runAs.uid}:${runAs.gid}`, dir], '/').catch(() => {});
       } catch { /* that tool stays signed out in this run */ }
     }
+  }
+
+  // Only the agent can read it, and its value is already among what is never printed.
+  async function placeClaudeTokenForHelpers(token) {
+    const home = at(runAs?.home || process.env.HOME || '/root');
+    const file = path.join(home, CLAUDE_TOKEN_FOR_HELPERS);
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, token, { mode: 0o600 });
+    if (runAs) await sh('chown', ['-R', `${runAs.uid}:${runAs.gid}`, path.join(home, '.config')], '/').catch(() => {});
   }
 
   // A DEVIN LOGIN: its one file, where `devin` reads it under the run's home.

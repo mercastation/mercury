@@ -62,8 +62,10 @@ export function cloudRolesEnv(env: NodeJS.ProcessEnv = process.env, dir: string 
   const settings = { modelRoles: sent.modelRoles, antigravityMode: sent.antigravityMode ?? null, sessionArgs: sent.sessionArgs ?? null, ...bins, claudeSignedInByToken: true };
   fs.writeFileSync(path.join(dir, 'zero.config.json'), JSON.stringify(settings), { mode: 0o600 });
   const said = (k: string) => (typeof sent[k] === 'string' && sent[k] ? sent[k] as string : null);
+  const token = claudeTokenFor(env, String(env.HOME ?? '').trim() || os.homedir());
   return {
     ...env,
+    ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}),
     ZERO_APP_DIR: dir,
     // The conversation between the helpers is kept here, for this run.
     [envName('HOME')]: String(env[envName('HOME')] ?? '').trim() || dir,
@@ -71,6 +73,18 @@ export function cloudRolesEnv(env: NodeJS.ProcessEnv = process.env, dir: string 
     ...(said('item') ? { ZERO_ITEM: said('item')! } : {}),
     ...(said('product') ? { ZERO_PRODUCT: said('product')! } : {}),
   };
+}
+
+// Claude Code keeps CLAUDE_CODE_OAUTH_TOKEN from its tool servers, so the
+// sandbox lays the run's Claude sign-in here for a Claude helper
+// (cloud/sandbox/server.mjs CLAUDE_TOKEN_FOR_HELPERS, the same path).
+export const CLAUDE_TOKEN_FOR_HELPERS = '.config/agentbox/claude-token';
+
+/** The run's Claude sign-in: from the environment, else from the file the sandbox laid. */
+export function claudeTokenFor(env: NodeJS.ProcessEnv, home: string = os.homedir()): string | null {
+  const given = String(env.CLAUDE_CODE_OAUTH_TOKEN ?? '').trim();
+  if (given) return given;
+  try { return fs.readFileSync(path.join(home, CLAUDE_TOKEN_FOR_HELPERS), 'utf8').trim() || null; } catch { return null; }
 }
 
 const answer = (value: unknown): ToolResult => ({ content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] });
