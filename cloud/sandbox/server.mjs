@@ -122,7 +122,9 @@ export async function unpackFileArchive(file, destination) {
 }
 // What this server can do beyond the first version, said in a start's answer,
 // so a Mac knows rather than guesses whether its asks are honoured.
-const CAPS = ['offline', 'setup', 'kept', 'base', 'plain', 'hold', 'resources', 'keys', 'pieces', 'live-keys', 'folders', 'browser'];
+const CAPS = ['offline', 'setup', 'kept', 'base', 'plain', 'hold', 'resources', 'keys', 'pieces', 'live-keys', 'folders', 'browser', 'devin'];
+// The other sign-ins a Claude run may carry (`also`).
+const CARRIED = ['codex', 'devin', 'antigravity'];
 // What the run's copy of its project's browser renewed (main/cloud/browser.mts):
 // one small file in /tmp, written by the agent's user.
 const RENEWED = /^\/tmp\/[A-Za-z0-9._-]+\.json$/;
@@ -195,6 +197,16 @@ const AGY_SIGNED_OUT = /Please sign in|not logged in/i;
 const AGY_NOT_LOGIN = /(^|\/)(log|logs|crashes|builtin|conversations|brain|implicit|annotations|updater|marketplaces)(\/|$)|\.(db|log)$/;
 const AGY_FILE_CAP = 256 * 1024;
 const AGY_LOGIN_CAP = 4 * 1024 * 1024;
+// Devin's sign-in, `devin auth login --force-manual-token-flow` (Devin CLI
+// 3000.14, measured 2026-12-05): a link to app.devin.ai, the pasted code and
+// Enter, then its key in $XDG_DATA_HOME/devin/credentials.toml and exit 0, or
+// "Failed to exchange code" and exit 1. Through a plain pipe it reads no code
+// at all ("user canceled"), so it gets a terminal, as Claude's does.
+const DEVIN_SIGNIN_URL = /(https:\/\/app\.devin\.ai\/auth\/cli\/continue\?[^\s"'<>]+)\s/;
+const DEVIN_LOGGED_IN = /^\s*Logged in\b/m;
+const DEVIN_EMAIL = /^\s*Email:\s+(\S+@\S+)\s*$/m;
+// Where a login is kept under its home, and laid back under a run's.
+export const DEVIN_CREDENTIALS = '.local/share/devin/credentials.toml';
 // A code is taken only once something ends it: `WY6D-YCCO` read a moment
 // before its last letter arrived is not the code.
 const CODEX_DEVICE_CODE = /\b([A-Z0-9]{4}-[A-Z0-9]{4,6})\s/;
@@ -223,6 +235,8 @@ const linuxTerminal = (line) => ['script', '-qe', '--echo=never', '-c', line, '/
 // A Codex access token with less than this left does not start a run.
 const CODEX_MIN_LEFT_MS = 30 * 60_000;
 const plain = (s) => String(s).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
+// Devin reads and writes under the XDG folders, so a home is all four of them.
+const devinHomeEnv = (home, extra = {}) => ({ HOME: home, XDG_DATA_HOME: path.join(home, '.local', 'share'), XDG_CONFIG_HOME: path.join(home, '.config'), XDG_CACHE_HOME: path.join(home, '.cache'), ...extra });
 
 export function createSandbox({
   workRoot = '/tmp',
@@ -1120,22 +1134,40 @@ export function createSandbox({
     return [tokens.access_token, tokens.id_token, tokens.refresh_token].filter((s) => typeof s === 'string' && s.length >= 16);
   }
 
-  // THEIR CODEX, IN A CLAUDE RUN, so the agent can ask Codex here the way it
-  // can on their Mac: placed where `codex` looks by default. Never a reason to
-  // stop the run; without it Codex is simply signed out.
+  // THEIR OTHER TOOLS, IN A CLAUDE RUN, so the agent and its Fusion helpers
+  // can ask Codex, Devin or Antigravity here the way they can on their Mac:
+  // each placed where that tool looks by default. Never a reason to stop the
+  // run; without one, that tool is simply signed out.
   async function placeCodexToo(r) {
     for (const extra of r.spec.also || []) {
       try {
         const res = await fetchImpl(extra.url, { signal: AbortSignal.timeout(30_000) });
         const login = res.ok ? JSON.parse(Buffer.from(await res.arrayBuffer()).toString('utf8')) : null;
-        const tokens = login?.engine === 'codex' ? login.auth?.tokens : null;
+        if (login?.engine !== extra.engine) { log(`run ${String(r.spec.runId || '').slice(-8)}: no ${extra.engine} sign-in to carry`); continue; }
+        if (extra.engine === 'devin') { r.secrets = [...(r.secrets || []), ...(await placeDevinLogin(login.files))]; continue; }
+        if (extra.engine === 'antigravity') { r.secrets = [...(r.secrets || []), ...(await placeAgyLogin(r, login.files))]; continue; }
+        const tokens = login.auth?.tokens;
         const exp = tokens?.access_token ? jwtExpiryMs(tokens.access_token) : null;
         if (!exp || exp - Date.now() < CODEX_MIN_LEFT_MS) { log(`run ${String(r.spec.runId || '').slice(-8)}: no Codex sign-in ready to carry`); continue; }
         const dir = at(path.join(runAs?.home || process.env.HOME || '/root', '.codex'));
         r.secrets = [...(r.secrets || []), ...writeCodexLogin(dir, login.auth)];
         if (runAs) await sh('chown', ['-R', `${runAs.uid}:${runAs.gid}`, dir], '/').catch(() => {});
-      } catch { /* Codex stays signed out in this run */ }
+      } catch { /* that tool stays signed out in this run */ }
     }
+  }
+
+  // A DEVIN LOGIN: its one file, where `devin` reads it under the run's home.
+  // Answers with its key, never printed.
+  async function placeDevinLogin(saved) {
+    const b64 = saved && typeof saved === 'object' ? saved[DEVIN_CREDENTIALS] : null;
+    if (typeof b64 !== 'string' || !b64) throw new Error('the saved Devin sign-in is empty');
+    const home = at(runAs?.home || process.env.HOME || '/root');
+    const body = Buffer.from(b64, 'base64');
+    const target = path.join(home, DEVIN_CREDENTIALS);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, body, { mode: 0o600 });
+    if (runAs) await sh('chown', ['-R', `${runAs.uid}:${runAs.gid}`, path.join(home, '.local')], '/').catch(() => {});
+    return devinLoginSecrets(body);
   }
 
   // THE KEYS THEY SAVED FOR CLOUD RUNS (main/cloud/keys.mts), each fetched
@@ -1186,14 +1218,16 @@ export function createSandbox({
     let scratch;
     try { scratch = await scratchFor(r, engine); } catch (err) { return failSignin(r, `could not prepare the sign-in: ${err.message}`); }
     r.scratch = scratch;
-    // agy keeps its login under its home, so the scratch folder is its home.
+    // agy and Devin keep their logins under their home, so the scratch folder is it.
     const env = ownEnv(engine === 'claude' ? { CLAUDE_CONFIG_DIR: scratch, BROWSER: '/bin/false', TERM: 'xterm-256color' }
       : engine === 'antigravity' ? { HOME: scratch, BROWSER: '/bin/false' }
-        : { CODEX_HOME: scratch, BROWSER: '/bin/false' });
+        : engine === 'devin' ? devinHomeEnv(scratch, { BROWSER: '/bin/false', TERM: 'xterm-256color' })
+          : { CODEX_HOME: scratch, BROWSER: '/bin/false' });
     const argv = engine === 'claude'
       ? terminal('stty cols 4000 rows 50 2>/dev/null; exec claude setup-token')
       : engine === 'antigravity' ? ['agy', 'acp', '--login']
-        : r.spec.flow === 'browser' ? ['codex', 'login'] : ['codex', 'login', '--device-auth'];
+        : engine === 'devin' ? terminal('stty cols 4000 rows 50 2>/dev/null; exec devin auth login --force-manual-token-flow --process-model in-process')
+          : r.spec.flow === 'browser' ? ['codex', 'login'] : ['codex', 'login', '--device-auth'];
     if (r.cancelled) return failSignin(r, 'The sign-in was cancelled.');
     let child;
     try {
@@ -1240,6 +1274,11 @@ export function createSandbox({
         }
         const who = seen.match(AGY_LOGGED_IN)?.[1];
         if (who) r.agyEmail = who;
+      } else if (engine === 'devin') {
+        if (!r.signinUrl) {
+          const url = seen.match(DEVIN_SIGNIN_URL)?.[1];
+          if (url) { r.signinUrl = url; signinEvent(r, 'needs-code', { url }); }
+        }
       } else if (!r.signinUrl && r.spec.flow === 'browser') {
         const url = seen.match(CODEX_BROWSER_URL)?.[1];
         if (url) {
@@ -1272,10 +1311,14 @@ export function createSandbox({
       r.signinOver = true;
       if (engine === 'codex' && code === 0 && !r.cancelled) { finishCodex(r); return; }
       if (engine === 'antigravity' && code === 0 && r.codeSent && !r.cancelled) { finishAntigravity(r); return; }
+      if (engine === 'devin' && code === 0 && r.codeSent && !r.cancelled) { finishDevin(r); return; }
       if (r.cancelled) failSignin(r, 'The sign-in was cancelled.');
-      else if (r.codeSent) failSignin(r, engine === 'antigravity' ? 'Google didn’t accept that code. Copy the newest code from Google’s page and try again.' : 'Claude didn’t accept that code. Copy the newest code from Claude’s page and try again.');
+      else if (r.codeSent) failSignin(r, engine === 'antigravity' ? 'Google didn’t accept that code. Copy the newest code from Google’s page and try again.'
+        : engine === 'devin' ? 'Devin didn’t accept that code. Copy the newest code from Devin’s page and try again.'
+          : 'Claude didn’t accept that code. Copy the newest code from Claude’s page and try again.');
       else if (r.returnRefused) failSignin(r, 'OpenAI didn’t accept that sign-in. Try again.');
-      else failSignin(r, engine === 'claude' ? 'The sign-in ended before Claude finished it.' : engine === 'antigravity' ? 'The sign-in ended before Antigravity finished it.' : 'Codex did not finish signing in.');
+      else failSignin(r, engine === 'claude' ? 'The sign-in ended before Claude finished it.' : engine === 'antigravity' ? 'The sign-in ended before Antigravity finished it.'
+        : engine === 'devin' ? 'The sign-in ended before Devin finished it.' : 'Codex did not finish signing in.');
     }));
     r.signinTimer = setTimeout(() => {
       if (r.signinOver) return;
@@ -1378,6 +1421,20 @@ export function createSandbox({
     const files = agyLoginFiles(r.scratch);
     if (!Object.keys(files).length) return failSignin(r, 'Antigravity finished without a sign-in to keep.');
     await saveLogin(r, { engine: 'antigravity', files, savedAt: Date.now() }, { expiresAt: null, email: r.agyEmail ?? null });
+  }
+
+  // Devin's own answer on the new key, from its home, then that one file.
+  async function finishDevin(r) {
+    signinEvent(r, 'checking');
+    const file = path.join(r.scratch, DEVIN_CREDENTIALS);
+    let body = null;
+    try { body = fs.readFileSync(file); } catch { /* read as none */ }
+    if (!body?.length || body.length > AGY_FILE_CAP) return failSignin(r, 'Devin finished without a sign-in to keep.');
+    const out = await quiet(['devin', 'auth', 'status', '--process-model', 'in-process'], { cwd: r.scratch, env: ownEnv(devinHomeEnv(r.scratch)), timeoutMs: 120_000 });
+    const status = plain(out.output);
+    note(r, `check ${DEVIN_LOGGED_IN.test(status) ? 'answered' : `failed (exit ${out.code}): ${shape(status)}`}`);
+    if (out.code !== 0 || !DEVIN_LOGGED_IN.test(status)) return failSignin(r, 'Devin did not answer on the new sign-in; nothing was kept.');
+    await saveLogin(r, { engine: 'devin', files: { [DEVIN_CREDENTIALS]: body.toString('base64') }, savedAt: Date.now() }, { expiresAt: null, email: status.match(DEVIN_EMAIL)?.[1] ?? null });
   }
 
   function agyLoginFiles(home) {
@@ -1861,7 +1918,7 @@ export function createSandbox({
         return handBack(r, query);
       }
       case 'signin-code': {
-        if (r.spec.kind !== 'signin' || (r.spec.engine !== 'claude' && r.spec.engine !== 'antigravity')) return { ok: false, error: 'not-a-claude-sign-in' };
+        if (r.spec.kind !== 'signin' || !['claude', 'antigravity', 'devin'].includes(r.spec.engine)) return { ok: false, error: 'not-a-claude-sign-in' };
         if (!r.child || r.signinOver) return { ok: false, error: 'not-waiting' };
         const code = String(req.code || '').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 4096);
         if (!code) return { ok: false, error: 'empty-code' };
@@ -1890,7 +1947,7 @@ export function createSandbox({
           note(r, `no answer to the code in ${codeAnswerMs} ms; it printed: ${shape(r.afterCode?.())}`);
           r.signinOver = true;
           if (r.child) killGroup(r.child.pid, 'SIGKILL');
-          failSignin(r, 'Claude didn’t answer that code. Try again.');
+          failSignin(r, `${r.spec.engine === 'devin' ? 'Devin' : 'Claude'} didn’t answer that code. Try again.`);
         }, codeAnswerMs);
         return { ok: true };
       }
@@ -2073,7 +2130,7 @@ function invalidSignin(action, req) {
   if (!req.runId || typeof req.runId !== 'string') return 'runId is required';
   if (action === 'look') return req.engine === 'claude' && req.loginUrl ? null : 'a look is at a Claude login, by its link';
   if (!req.saveUrl) return 'saveUrl is required';
-  if (action === 'signin' && !['claude', 'codex', 'antigravity'].includes(req.engine)) return 'engine must be claude, codex or antigravity';
+  if (action === 'signin' && !['claude', 'codex', 'antigravity', 'devin'].includes(req.engine)) return 'engine must be claude, codex, antigravity or devin';
   if (req.flow != null && (action !== 'signin' || req.engine !== 'codex' || req.flow !== 'browser')) return 'flow is browser, and only for a Codex sign-in';
   if (action === 'renew' && (req.engine !== 'codex' || !req.loginUrl)) return 'a renewal is for a Codex login, by its link';
   return null;
@@ -2081,8 +2138,8 @@ function invalidSignin(action, req) {
 
 function invalidStart(req) {
   if (req.login && (!req.login.url || !['claude', 'codex', 'antigravity'].includes(req.login.engine))) return 'a login needs its engine and its link';
-  if (req.also != null && (!Array.isArray(req.also) || req.also.some((l) => l?.engine !== 'codex' || typeof l.url !== 'string' || !l.url))) return 'also is a list of Codex logins, each by its link';
-  if (req.also?.length && req.login?.engine !== 'claude') return 'only a Claude run carries a Codex login too';
+  if (req.also != null && (!Array.isArray(req.also) || req.also.some((l) => !CARRIED.includes(l?.engine) || typeof l.url !== 'string' || !l.url))) return 'also is a list of Codex, Devin or Antigravity logins, each by its link';
+  if (req.also?.length && req.login?.engine !== 'claude') return 'only a Claude run carries other logins too';
   if (req.keys != null && (!Array.isArray(req.keys) || req.keys.some((k) => keyNameRefused(k?.name) || typeof k.url !== 'string' || !k.url))) return 'keys is a list of saved keys, each by its name and link';
   if (!req.runId || typeof req.runId !== 'string') return 'runId is required';
   if (!req.cwd || !path.isAbsolute(req.cwd)) return 'cwd must be an absolute path';
@@ -2279,6 +2336,16 @@ export function agyLoginSecrets(rel, body) {
     if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, secret || (!Array.isArray(v) && named(k)));
   };
   walk(value, typeof value === 'string' && /token|secret|credential/i.test(path.basename(rel)));
+  return out;
+}
+
+// The secret in Devin's credentials.toml: every quoted value under a name that
+// says key, token or secret (`windsurf_api_key` in 3000.14), never its URLs.
+export function devinLoginSecrets(body) {
+  const out = [];
+  for (const m of Buffer.from(body).toString('utf8').matchAll(/^\s*([A-Za-z0-9_.-]+)\s*=\s*"([^"\n]*)"\s*$/gm)) {
+    if (/key|token|secret/i.test(m[1]) && m[2].length >= 16 && !/\s/.test(m[2])) out.push(m[2]);
+  }
   return out;
 }
 

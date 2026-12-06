@@ -28,6 +28,20 @@ RUN curl -fsSL -o /tmp/agy-install.sh https://antigravity.google/cli/install.sh 
  && rm -f /tmp/agy-install.sh \
  && /usr/local/bin/agy --version
 
+# DEVIN'S CLI, `devin`, for Fusion's helpers and the cloud sign-in (server.mjs):
+# the newest release for this processor from Cognition's own release list,
+# checked against the SHA-256 there, on every user's PATH.
+RUN case "$(uname -m)" in x86_64) target=x86_64-unknown-linux ;; aarch64) target=aarch64-unknown-linux ;; *) exit 1 ;; esac \
+ && curl -fsSL -o /tmp/devin-manifest.json https://static.devin.ai/cli/current/manifest.json \
+ && url="$(node -e "process.stdout.write(require('/tmp/devin-manifest.json').platforms['$target'].url)")" \
+ && sum="$(node -e "process.stdout.write(require('/tmp/devin-manifest.json').platforms['$target'].sha256)")" \
+ && curl -fsSL -o /tmp/devin.tar.gz "$url" \
+ && echo "$sum  /tmp/devin.tar.gz" | sha256sum -c - \
+ && mkdir -p /opt/devin && tar -xzf /tmp/devin.tar.gz -C /opt/devin \
+ && chmod -R a+rX /opt/devin && ln -s /opt/devin/bin/devin /usr/local/bin/devin \
+ && rm -f /tmp/devin.tar.gz /tmp/devin-manifest.json \
+ && HOME=/tmp/devin-check devin --version && rm -rf /tmp/devin-check
+
 # A BROWSER, so an agent can draw a page and photograph it as one on the Mac
 # does. Without it a design thread spent its first minutes fetching Chromium's
 # libraries by hand (2026-10-15). Playwright's Chromium, the libraries and

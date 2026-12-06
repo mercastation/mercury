@@ -28,6 +28,8 @@ const mode = process.env.FAKE_VENDOR_MODE || '';
 export const TOKEN = 'sk-ant-oat01-' + 'Q'.repeat(60); // public-check: allow (made up)
 export const ORG = '00000000-0000-4000-8000-0000000000aa'; // public-check: allow (made up)
 export const AGY_REFRESH = '1//0-fake-google-refresh-token-' + 'R'.repeat(40); // public-check: allow (made up)
+export const DEVIN_KEY = 'devin-session-token$' + 'D'.repeat(48); // public-check: allow (made up)
+const devinFile = () => path.join(process.env.XDG_DATA_HOME || path.join(process.env.HOME, '.local', 'share'), 'devin', 'credentials.toml');
 
 const jwt = (exp) => ['e30', Buffer.from(JSON.stringify({ exp })).toString('base64url'), 'sig'].join('.');
 
@@ -181,6 +183,27 @@ if (name === 'claude' && args[0] === 'setup-token') {
   const signedIn = fs.existsSync(path.join(process.env.HOME, '.gemini', 'antigravity-cli', 'fake-login.json')) && mode !== 'agy-refuses';
   if (!signedIn) { process.stderr.write('Error: Please sign in to view available models. Launch the CLI without arguments to sign in.\n'); process.exit(1); }
   process.stdout.write('Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\n');
+} else if (name === 'devin' && args[0] === 'auth' && args[1] === 'login') {
+  // As Devin CLI 3000.14 does in a terminal (measured 2026-12-05): the link,
+  // the pasted code and Enter, then its key under XDG_DATA_HOME and exit 0, or
+  // a refused exchange and exit 1.
+  process.stdout.write('Visit \x1b]8;;https://app.devin.ai/auth/cli/continue?state=s&prompt=select_account&code_challenge=c&code_challenge_method=S256&cli_pkce_marker=1\x1b\\https://app.devin.ai/auth/cli/continue?state=s&prompt=select_account&code_challenge=c&code_challenge_method=S256&cli_pkce_marker=1\x1b]8;;\x1b\\ to sign in, then copy the code and paste it below.\n\n');
+  let got = '';
+  process.stdin.on('data', (d) => {
+    got += String(d);
+    if (!/[\r\n]/.test(got)) return;
+    if (got.trim() !== 'good-devin-code') { process.stderr.write('Error: Failed to exchange code for host https://app.devin.ai\n'); process.exit(1); }
+    fs.mkdirSync(path.dirname(devinFile()), { recursive: true });
+    fs.writeFileSync(devinFile(), `windsurf_api_key = "${DEVIN_KEY}"\napi_server_url = "https://server.example.com"\n`);
+    fs.mkdirSync(path.join(path.dirname(devinFile()), 'cli', 'logs'), { recursive: true });
+    process.exit(0);
+  });
+} else if (name === 'devin' && args[0] === 'auth' && args[1] === 'status') {
+  const signedIn = fs.existsSync(devinFile()) && mode !== 'devin-refuses';
+  process.stdout.write(signedIn ? 'Logged in (via Devin).\n\nUser:\n  Name:              A Person\n  Email:             person@example.com\n' : 'Not logged in.\nRun `devin auth login` to authenticate.\n');
+} else if (direct && name === 'devin') {
+  // A run: what an agent could print about Devin's sign-in.
+  process.stdout.write(`${JSON.stringify({ devin: fs.existsSync(devinFile()) ? fs.readFileSync(devinFile(), 'utf8') : null })}\n`);
 } else if (direct && name === 'agy') {
   // A run: what an agent could print about its own sign-in.
   const file = process.env.FAKE_AGY_LOGIN;
