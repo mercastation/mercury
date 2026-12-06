@@ -638,6 +638,8 @@ export const api = {
             ...(params.has('cloudcodex') ? [{ engine: 'codex' as const, key: 'c1', name: params.get('cloudcodex') || null, ready: true, state: 'ready' as const }] : []),
             // &cloudagy=<email> adds an Antigravity login in the cloud.
             ...(params.get('cloudagy') ? [{ engine: 'antigravity' as const, key: 'g1', name: params.get('cloudagy'), ready: true, state: 'ready' as const }] : []),
+            // &clouddevin=<email> adds a Devin login in the cloud.
+            ...(params.get('clouddevin') ? [{ engine: 'devin' as const, key: 'd1', name: params.get('clouddevin'), ready: true, state: 'ready' as const }] : []),
             // &cloudonly adds a Claude login signed in nowhere here, whose last look failed.
             // Its email is unknown: the cloud's token cannot read it, and no folder here names it.
             ...(params.has('cloudonly') ? [{
@@ -662,7 +664,12 @@ export const api = {
               : { engine: 'claude' as const, key: 'acct-new', state: 'needs-code' as const, url: 'https://claude.ai/oauth/authorize', code: null, message: null, attempt: 'signin-1' }]
             : [],
           // &cloudagy is a Mac that runs Antigravity, so the setup offers its account too.
-          kinds: params.has('cloudagy') ? ['claude', 'codex', 'antigravity'] : ['claude', 'codex'],
+          // &clouddevin is a Mac with Devin's CLI, so the setup offers a Devin account too.
+          kinds: [
+            'claude', 'codex',
+            ...(params.has('cloudagy') ? ['antigravity' as const] : []),
+            ...(params.has('clouddevin') ? ['devin' as const] : []),
+          ],
         } as typeof base.cloud;
       } else if (cloud === 'new') {
         // &cloud=new draws Agentbox Cloud offered with nobody signed in: the
