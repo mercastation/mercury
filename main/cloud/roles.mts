@@ -36,6 +36,9 @@ export function helperLoginsWanted(env: NodeJS.ProcessEnv): RoleEngine[] {
   return (['devin', 'antigravity'] as const).filter((e) => used.has(e));
 }
 
+/** Where a run with no tool config of its own gets one holding only the helpers, in the sandbox's /tmp. */
+export const rolesOnlyConfigPath = (runId: string) => `/tmp/${ROLES_SERVER}-${runId.replace(/[^A-Za-z0-9_.-]/g, '_')}.json`;
+
 /** The helpers ask nothing when the run itself asks nothing. */
 function sessionArgs(argv: readonly string[]): string[] | null {
   const i = argv.indexOf('--permission-mode');

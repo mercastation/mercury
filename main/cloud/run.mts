@@ -80,7 +80,7 @@ import { referencedFiles } from '../../shared/referenced-files.mts';
 import { serveApprovals } from '../approval-prompt-core.mts';
 import { helperWatch, HELPERS_LOST } from '../claude-input.mts';
 import { BROWSER_RESULT, browserForTheCloud, takeBrowserHome } from './browser.mts';
-import { rolesForTheCloud } from './roles.mts';
+import { rolesForTheCloud, rolesOnlyConfigPath } from './roles.mts';
 import { BROWSER_SERVER } from '../../shared/project-browser.mts';
 import type { HelperState } from '../claude-input.mts';
 import { cacheKey, folderKey, sendOnce, pickBase, bundlePast, refsAt, sendConversation, sentRecordPath } from './reuse.mts';
@@ -1195,7 +1195,13 @@ export async function cloudRun({
   let cloudBrowser: Awaited<ReturnType<typeof browserForTheCloud>> = null;
   // Fusion's helpers, served in the sandbox: on the command only when the config carries them.
   const cloudRoles = rolesForTheCloud({ env, caps: imageCaps, engine, argv, cwd });
-  const withRoles = (line: string[]) => (cloudRoles && argValue(argv, '--mcp-config') ? [...cloudRoles.allow, ...line] : line);
+  // A run with no tool config of its own (a kit the cloud starts with the
+  // computer shut has none, since the store needs the computer) gets one
+  // holding only the helpers, which need nothing of the computer.
+  let rolesOnly: string | null = null;
+  const withRoles = (line: string[]) => (!cloudRoles ? line
+    : rolesOnly ? ['--mcp-config', rolesOnly, ...cloudRoles.allow, ...line]
+      : argValue(argv, '--mcp-config') ? [...cloudRoles.allow, ...line] : line);
   let serverEnv = env;
   let startCursor = 0; let startN = 0; let stdinClosed = false; let startConns: Record<string, ServerConnection> = {};
   const kitPrefix = kit ? kitKey(kit.device, kit.project, kit.item).replace(/\.json$/, '') : null;
@@ -1378,6 +1384,9 @@ export async function cloudRun({
     const there = mcpConfigForTheCloud(mcpConfig, stubPath, cloudBrowser ? { [BROWSER_SERVER]: cloudBrowser.server } : {});
     if (cloudRoles) there.mcpServers[cloudRoles.name] = cloudRoles.server;
     sending.push(sendFile(mcpPath, mcpPath, Buffer.from(JSON.stringify(there))));
+  } else if (cloudRoles && !mcpPath) {
+    rolesOnly = rolesOnlyConfigPath(runId);
+    sending.push(sendFile(null, rolesOnly, Buffer.from(JSON.stringify({ mcpServers: { [cloudRoles.name]: cloudRoles.server } }))));
   }
   const resumeId = argValue(argv, '--resume');
   if (resumeId) {
@@ -1509,6 +1518,8 @@ export async function cloudRun({
         ...(remote ? { remote } : {}),
         ...(docsDir ? { docs: docsDir } : {}),
         login: { engine: login!.engine, id: login!.id, key: login!.key },
+        // The other sign-ins this run carries (Codex, and Fusion's helpers' Devin and Antigravity).
+        ...(also.length ? { also: also.map((l) => ({ engine: l.engine, id: l.id, key: l.key })) } : {}),
         bringDirs, kept: keptWhileAway,
         // A conversation begun on the Mac is told it is in the cloud at the top of its message.
         note: untold ? kitNote : null,

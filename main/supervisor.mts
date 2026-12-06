@@ -14659,7 +14659,7 @@ export class Supervisor {
     fs.writeFileSync(framed, JSON.stringify(frame), { mode: 0o600 });
     const child = this._spawnCloudRelay(['--agentbox-kit', ...launch.args], {
       cwd: session.cwd!,
-      env: { ...launch.env, AGENTBOX_KIT_DEVICE: this._phoneCarries!.device, AGENTBOX_KIT_FRAME: framed, AGENTBOX_KIT_COPY: kitCopyPath(this.userDir, item.product, item.id) },
+      env: { ...launch.env, ...(engine === 'codex' ? {} : this._cloudRolesEnv(fresh)), AGENTBOX_KIT_DEVICE: this._phoneCarries!.device, AGENTBOX_KIT_FRAME: framed, AGENTBOX_KIT_COPY: kitCopyPath(this.userDir, item.product, item.id) },
       stdio: ['ignore', 'ignore', 'pipe'],
     });
     const rec: KitWriter = { child, again: null };
@@ -14764,7 +14764,7 @@ export class Supervisor {
     fs.writeFileSync(asked, JSON.stringify({ cwd, brief: plan.prompt, model: plan.model ?? null, effort: plan.effort ?? null, defaultEngine, claude: this._newThreadLine(launch.args) }), { mode: 0o600 });
     const child = this._spawnCloudRelay(['--agentbox-kit', ...launch.args], {
       cwd: root,
-      env: { ...launch.env, AGENTBOX_KIT_DEVICE: this._phoneCarries!.device, AGENTBOX_KIT_FRAME: framed, AGENTBOX_KIT_NEW: asked, AGENTBOX_KIT_COPY: kitCopyPath(this.userDir, slug, NEW_THREAD) },
+      env: { ...launch.env, ...this._cloudRolesEnv(stub), AGENTBOX_KIT_DEVICE: this._phoneCarries!.device, AGENTBOX_KIT_FRAME: framed, AGENTBOX_KIT_NEW: asked, AGENTBOX_KIT_COPY: kitCopyPath(this.userDir, slug, NEW_THREAD) },
       stdio: ['ignore', 'ignore', 'pipe'],
     });
     this._followNewKitWriter(rec, 'child', child);

@@ -64,6 +64,8 @@ export interface Kit {
   argv: string[];
   frame: ReplyFrame;
   login: { engine: Engine; key: string; id?: string | null };
+  /** The other sign-ins a Claude run carries: Codex, and Fusion's helpers' Devin and Antigravity. */
+  also?: { engine: string; key: string; id?: string | null }[];
   item?: string;
   device?: string;
   project?: string;
@@ -131,6 +133,7 @@ export interface StartPayload {
   docs?: unknown;
   homeFiles?: { rel: string; url: string }[];
   login: { engine: string; id: string | null; url: string };
+  also?: { engine: string; id: string | null; url: string }[];
   results: {
     bundleUrl: string;
     changesUrl: string;
@@ -231,6 +234,8 @@ export function cloudUserLine(text: string, { note = null, uuid }: { note?: stri
 }
 
 const isKey = (k: unknown): boolean => typeof k === 'string' && /^runs\/[A-Za-z0-9._@+=/-]+$/.test(k) && !k.includes('..');
+// The sign-ins a Claude run may carry besides its own (cloud/sandbox/server.mjs `also`).
+const CARRIED: readonly unknown[] = ['codex', 'devin', 'antigravity'];
 const isLoginKey = (k: unknown): boolean => typeof k === 'string' && /^logins\/[A-Za-z0-9._@+=/-]+$/.test(k) && !k.includes('..');
 const isPath = (p: unknown): boolean => typeof p === 'string' && p.startsWith('/') && !p.includes('\0');
 const strings = (a: unknown): a is string[] => Array.isArray(a) && a.every((s) => typeof s === 'string');
@@ -249,6 +254,8 @@ export function checkKit(kit: Partial<Kit> | null | undefined, { now = Date.now(
   if (!strings(kit.argv) || !kit.argv.length) return 'no command';
   if (!kit.frame || typeof kit.frame.before !== 'string' || typeof kit.frame.after !== 'string') return 'no place for the reply';
   if (!kit.login || kit.login.engine !== kit.engine || !isLoginKey(kit.login.key)) return 'no sign-in';
+  if (kit.also !== undefined && (!Array.isArray(kit.also) || kit.engine !== 'claude'
+    || kit.also.some((l) => !CARRIED.includes(l?.engine) || !isLoginKey(l.key)))) return 'bad carried sign-in';
   if (kit.env && (typeof kit.env !== 'object' || !Object.values(kit.env).every((v) => typeof v === 'string'))) return 'bad environment';
   if (!kit.plain && typeof kit.branch !== 'string') return 'no branch';
   if (kit.bundleKey !== undefined && kit.bundleKey !== null && !isKey(kit.bundleKey)) return 'bad bundle';
@@ -304,6 +311,7 @@ export async function startPayload(kit: Kit, { runId, getUrl, putUrl, loginName,
     ...(kit.docs ? { docs: kit.docs } : {}),
     ...(homeFiles.length ? { homeFiles } : {}),
     login: { engine: kit.login.engine, id: kit.login.id ?? null, url: loginName(kit.login.key) },
+    ...(kit.also?.length ? { also: kit.also.map((l) => ({ engine: l.engine, id: l.id ?? null, url: loginName(l.key) })) } : {}),
     results,
     tails: true,
     // Null keeps the agent's input open while the computer is away, for a run
