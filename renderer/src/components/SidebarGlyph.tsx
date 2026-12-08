@@ -17,8 +17,9 @@ export const SIDEBAR_GLYPHS = {
   settings: <><path d="M2.5 5.5h5M11.5 5.5h2M2.5 10.5h2M8.5 10.5h5" /><circle cx="9.5" cy="5.5" r="2" /><circle cx="6.5" cy="10.5" r="2" /></>,
   restart: <><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" /><path d="M13.5 2.5v3h-3" /></>,
   move: <><path d="M2.5 9.5v3a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" /><path d="M7.5 2.5v7" /><path d="M5 7 7.5 9.5 10 7" /></>,
-  // MERCURY: the Demands place (a flag on its pole) and Record meeting (a microphone).
+  // MERCURY: the Demands place (a flag on its pole), PRs (a pull request) and Record meeting (a microphone).
   demands: <><path d="M4.5 13.5V2.5" /><path d="M4.5 3.5h8l-1.75 3 1.75 3h-8" /></>,
+  pulls: <><circle cx="4.5" cy="4.5" r="2" /><circle cx="4.5" cy="11.5" r="2" /><circle cx="11.5" cy="11.5" r="2" /><path d="M4.5 6.5v3" /><path d="M11.5 9.5V6A1.5 1.5 0 0 0 10 4.5H8.5" /><path d="M10 3 8.5 4.5 10 6" /></>,
   record: <><rect x="5.5" y="1.5" width="4" height="8" rx="2" /><path d="M3.5 7.5a4 4 0 0 0 8 0" /><path d="M7.5 11.5v3" /></>,
 } satisfies Record<string, ReactNode>;
 

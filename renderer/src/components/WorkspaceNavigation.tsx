@@ -59,7 +59,7 @@ function SectionHead({ id, label, folds, onFold }: { id: string; label: string; 
  *  deselected tab that is --text-faint at 400, exactly the word Inbox beside it;
  *  on the active one it is --text at 500. There is one rule rather than two.
  */
-export function WorkspaceNavigation({ view, collapsed, onView, onSearch: _onSearch, onCompose, recent = [], keptOpen = false, onKeepOpen, inboxCount = 0, scheduledCount: _scheduledCount = 0, usage, onSettings, onInstructions, page: pageIn, hasTeam = false, onTeam, teamPage = false, team = null, onInvite, statuses = true, onAccount, onSignIn, onFeedback, onSignOut, update = null, onUpdate, move = null, onMove, meeting = null, onMeeting, onRecord, invisible = null, inboxLabel = 'Inbox', onPalette, rail = false, onHover, groups = null, onGroupsPage = false, onTeammatesPage = false, onDemands, demandsPage = false, onFiles, filesPage = false, onTasks, tasksPage = false, onHome, homePage = false }: {
+export function WorkspaceNavigation({ view, collapsed, onView, onSearch: _onSearch, onCompose, recent = [], keptOpen = false, onKeepOpen, inboxCount = 0, scheduledCount: _scheduledCount = 0, usage, onSettings, onInstructions, page: pageIn, hasTeam = false, onTeam, teamPage = false, team = null, onInvite, statuses = true, onAccount, onSignIn, onFeedback, onSignOut, update = null, onUpdate, move = null, onMove, meeting = null, onMeeting, onRecord, invisible = null, inboxLabel = 'Inbox', onPalette, rail = false, onHover, groups = null, onGroupsPage = false, onTeammatesPage = false, onDemands, demandsPage = false, onPulls, pullsPage = false, onFiles, filesPage = false, onTasks, tasksPage = false, onHome, homePage = false }: {
   /** Whether the sidebar stays open with the pointer away, and the press that flips it. */
   keptOpen?: boolean; onKeepOpen?: () => void;
   /** The threads you last had open, newest first. Drawn on a desktop, and not while the sidebar is closed. */
@@ -68,6 +68,8 @@ export function WorkspaceNavigation({ view, collapsed, onView, onSearch: _onSear
   onTeammatesPage?: boolean;
   /** The Demands place, and whether it is the page. */
   onDemands?: () => void; demandsPage?: boolean;
+  // MERCURY: the PRs place, and whether it is the page.
+  onPulls?: () => void; pullsPage?: boolean;
   /** The Files place, and whether it is the page. */
   onFiles?: () => void; filesPage?: boolean;
   /** Every task on the team, as its own page (the layout whose tabs are only states). */
@@ -142,7 +144,8 @@ export function WorkspaceNavigation({ view, collapsed, onView, onSearch: _onSear
   // ONE PAGE OF YOUR THREADS (approved 2026-10-01). In progress, Scheduled and
   // Closed are tabs on the Inbox now, not places in the sidebar, so the Inbox
   // tab is lit on every one of them.
-  const inboxLit = !homePage && !page && !onGroupsPage && !onTeammatesPage && !filesPage && !demandsPage && !tasksPage && (['inbox', 'progress', 'snoozed', 'done'] as string[]).includes(view);
+  // MERCURY: unlight Inbox while the PRs place is open.
+  const inboxLit = !homePage && !page && !onGroupsPage && !onTeammatesPage && !filesPage && !demandsPage && !pullsPage && !tasksPage && (['inbox', 'progress', 'snoozed', 'done'] as string[]).includes(view);
   // A pointer passing over on its way somewhere else does not open it.
   const hoverAt = useRef<ReturnType<typeof setTimeout> | null>(null);
   const leaveAt = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -242,6 +245,10 @@ export function WorkspaceNavigation({ view, collapsed, onView, onSearch: _onSear
       <button data-tab="inbox" className={`workspace-tab${inboxLit ? ' active' : ''}${waiting > 0 ? ' has-count' : ''}`} aria-label={inboxLabel} aria-current={inboxLit ? 'page' : undefined} title={waiting > 0 ? `${inboxLabel} · ${waitingDescription}` : collapsed ? inboxLabel : undefined} {...actsOnPress(() => onView('inbox'))}><SidebarGlyph name={onHome ? 'inbox' : 'tray'} /><span>{inboxLabel}</span>{waiting > 0 && <small className="workspace-running" aria-label={waitingDescription}>{waiting}</small>}</button>
       {onDemands && <button data-tab="demands" className={`workspace-tab${demandsPage ? ' active' : ''}`} aria-label="Demands" aria-current={demandsPage ? 'page' : undefined} title={collapsed ? 'Demands' : undefined} {...actsOnPress(onDemands)}>
         <SidebarGlyph name="demands" /><span>Demands</span>
+      </button>}
+      {/* MERCURY: the PRs place, beside Demands; always shown when wired, with no count. */}
+      {onPulls && <button data-tab="pulls" className={`workspace-tab${pullsPage ? ' active' : ''}`} aria-label="PRs" aria-current={pullsPage ? 'page' : undefined} title={collapsed ? 'PRs' : undefined} {...actsOnPress(onPulls)}>
+        <SidebarGlyph name="pulls" /><span>PRs</span>
       </button>}
       {/* THERE IS NO TEAM TAB (w-05ff3d1438, 2026-10-01). The Team page and
           the Inbox were one question on two pages, so they are one page: the

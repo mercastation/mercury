@@ -18,8 +18,9 @@ import { fixtureEngineWorld, fixtureEngineSettings, fixtureSecondEngine, fixture
 import { fixtureBranches, fixtureFolders } from './fixtures';
 import { fixtureDemands } from './demands/fixture-demands';
 import type { DemandPatch, DemandRecord } from './demands/demand-rules';
-// MERCURY: PRs place bridge types (shared/pull-requests.mts).
+// MERCURY: PRs place bridge types and fixture rows (shared/pull-requests.mts).
 import type { PrActionResult, PullRequestsView } from '../../shared/pull-requests.mts';
+import { fixturePulls, fixturePullsNow } from './pulls/fixture-pulls';
 import { NAME, Name } from '../../shared/product-name.mjs';
 import type { CarryState } from '../../shared/carried-files.mts';
 import type { WasBeforeClose } from '../../shared/reopen-as-it-was.mts';
@@ -106,6 +107,9 @@ const params = new URLSearchParams(search);
 const modelUpdateFixture=updateFixture(params.get('modelUpdates')==='fail',['claude','codex'].includes(params.get('modelUpdates')??'')?params.get('modelUpdates'):null);
 const useFixtures = params.has('fixtures') || typeof window === 'undefined' || !window.zero;
 const emptyFixtures = params.get('fixtures') === 'empty';
+// MERCURY: ?pulls=nogh and ?pulls=empty serve fixture states for the PRs place.
+const pullsFixture = params.get('pulls');
+const fixturePullRows = [...fixturePulls];
 // ?working=3 puts three running agents into ?fixtures=empty. The empty
 // fixture has an empty inbox AND an empty fleet, and the app draws nothing
 // at all when no agent is working, so there is no way to photograph
@@ -1613,17 +1617,28 @@ export const api = {
 
   // MERCURY: PRs place read, merge, send-back and live updates (shared/pull-requests.mts).
   async pullRequests(p?: { refresh?: boolean }): Promise<PullRequestsView> {
-    if (useFixtures || !window.zero?.pullRequests) return { rows: [], at: 0, asking: false };
+    if (useFixtures) {
+      if (pullsFixture === 'nogh') return { rows: [], at: 1, asking: false, trouble: 'no-gh' };
+      if (emptyFixtures || pullsFixture === 'empty') return { rows: [], at: fixturePullsNow, asking: false };
+      return { rows: [...fixturePullRows], at: fixturePullsNow, asking: false };
+    }
+    if (!window.zero?.pullRequests) return { rows: [], at: 0, asking: false };
     return window.zero.pullRequests(p);
   },
 
   async mergePullRequest(p: { repo: string; number: number }): Promise<PrActionResult> {
-    if (useFixtures || !window.zero?.mergePullRequest) return { ok: false, said: 'Pull requests are not available.' };
+    if (useFixtures) {
+      const idx = fixturePullRows.findIndex((r) => r.repo.toLowerCase() === p.repo.toLowerCase() && r.number === p.number);
+      if (idx >= 0) fixturePullRows.splice(idx, 1);
+      return { ok: true };
+    }
+    if (!window.zero?.mergePullRequest) return { ok: false, said: 'Pull requests are not available.' };
     return window.zero.mergePullRequest(p);
   },
 
   async sendPullRequestBack(p: { repo: string; number: number }): Promise<PrActionResult> {
-    if (useFixtures || !window.zero?.sendPullRequestBack) return { ok: false, said: 'Pull requests are not available.' };
+    if (useFixtures) return { ok: true };
+    if (!window.zero?.sendPullRequestBack) return { ok: false, said: 'Pull requests are not available.' };
     return window.zero.sendPullRequestBack(p);
   },
 
