@@ -1,0 +1,657 @@
+// The PRs watcher: reads open pull requests from GitHub, ties them to threads
+// by folder or mention when no link exists yet, and keeps the latest view ready
+// for the window. Actions (merge, send back, run-ended hook) build on this class.
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  TRUST,
+  allPrUrls,
+  foldLinks,
+  prKey,
+  sortOf,
+  threadCanFix,
+  type PrGroup,
+  type PrLink,
+  type PrLive,
+  type PrRow,
+  type PullRequestsView,
+} from '../shared/pull-requests.mts';
+import { appendPrLink, readPrLinks } from './pull-requests-disk.mts';
+import {
+  foldersOf,
+  ghLogins,
+  ghToken,
+  looksOffline,
+  mergeFacts,
+  repoOfRemote,
+  runGhAs,
+  runGit,
+  searchMine,
+  viewPr,
+  type RunGh,
+  type RunGit,
+} from './pull-requests-gh.mts';
+import { safeTaskName } from './task-folders.mts';
+
+const ACCOUNTS_FILE = 'pull-requests.json';
+const FRESH_MS = 30_000;
+const START_DELAY_MS = 20_000;
+const UNKNOWN_RETRY_MS = 3_000;
+const POLL_PENDING_MS = 60_000;
+const POLL_ACTIVE_MS = 5 * 60_000;
+const POLL_IDLE_MS = 30 * 60_000;
+const CONCURRENCY = 4;
+
+const GROUP_RANK: Record<PrGroup, number> = { ready: 0, blocked: 1, draft: 2 };
+
+export interface PrProduct {
+  slug: string;
+  repoPath?: string | null;
+}
+
+export interface PrItem {
+  product: string;
+  id: string;
+  title?: string;
+  label?: string;
+  body?: string;
+  status?: string;
+  createdAt?: number;
+  baseBranch?: string | null;
+}
+
+/** The narrow slice of main/store.mts Store that PullRequests reads. */
+export interface PrStore {
+  listProducts(): ReadonlyArray<PrProduct>;
+  listItems(now?: number): ReadonlyArray<PrItem>;
+  productDir(slug: string): string;
+}
+
+export interface PullRequestsOptions {
+  store: PrStore;
+  userDir: string;
+  repoFolderOf: (slug: string) => string | null;
+  gh?: RunGh;
+  git?: RunGit;
+  now?: () => number;
+  wait?: (ms: number) => Promise<void>;
+  log?: Pick<Console, 'warn'>;
+  changed?: (view: PullRequestsView) => void;
+}
+
+interface AccountsState {
+  accounts: Record<string, string>;
+}
+
+interface FolderMatch {
+  product: string;
+  thread: string;
+  repo: string; // lowercased owner/name
+  branch: string;
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => {
+  const t = setTimeout(resolve, ms);
+  t.unref?.();
+});
+
+function ownerOf(repo: string): string {
+  return (repo.split('/')[0] ?? '').toLowerCase();
+}
+
+function taskFolderName(id: string): string | null {
+  try {
+    return safeTaskName(id);
+  } catch {
+    return null;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseDateMs(iso: string): number {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? t : 0;
+}
+
+async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  async function worker(): Promise<void> {
+    while (next < items.length) {
+      const idx = next++;
+      results[idx] = await fn(items[idx]);
+    }
+  }
+  const count = Math.min(limit, items.length);
+  await Promise.all(Array.from({ length: count }, () => worker()));
+  return results;
+}
+
+export class PullRequests {
+  protected readonly store: PrStore;
+  protected readonly userDir: string;
+  protected readonly repoFolderOf: (slug: string) => string | null;
+  protected readonly gh: RunGh;
+  protected readonly git: RunGit;
+  protected readonly now: () => number;
+  protected readonly wait: (ms: number) => Promise<void>;
+  protected readonly log: Pick<Console, 'warn'>;
+  protected readonly changed?: (view: PullRequestsView) => void;
+
+  private currentView: PullRequestsView = { rows: [], at: 0, asking: false };
+  private inflight: Promise<PullRequestsView> | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private started = false;
+  private stopped = false;
+
+  private links = new Map<string, PrLink>();
+  private live = new Map<string, PrLive>();
+  // Login -> token kept in memory only for the lifetime of this process.
+  private tokens = new Map<string, string>();
+  private knownLogins: string[] = [];
+  private activeLogin: string | undefined;
+  private accounts: Record<string, string>;
+
+  constructor(opts: PullRequestsOptions) {
+    this.store = opts.store;
+    this.userDir = opts.userDir;
+    this.repoFolderOf = opts.repoFolderOf;
+    this.gh = opts.gh ?? runGhAs;
+    this.git = opts.git ?? runGit;
+    this.now = opts.now ?? Date.now;
+    this.wait = opts.wait ?? sleep;
+    this.log = opts.log ?? console;
+    this.changed = opts.changed;
+    this.accounts = this.readAccounts();
+  }
+
+  /** The last answer immediately, without asking GitHub. */
+  view(): PullRequestsView {
+    const v = this.currentView;
+    return {
+      rows: v.rows,
+      at: v.at,
+      asking: v.asking,
+      ...(v.trouble ? { trouble: v.trouble } : {}),
+    };
+  }
+
+  /** Called when the window opens the PRs place; refreshes when the answer is older than 30 s. */
+  opened(): Promise<PullRequestsView> {
+    return this.refresh();
+  }
+
+  start(): void {
+    this.stopped = false;
+    this.started = true;
+    if (this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      if (this.stopped) return;
+      void this.refresh({ force: true }).catch((err: unknown) => {
+        this.log.warn(`pull-requests: refresh failed: ${err instanceof Error ? err.message : String(err)}`);
+      });
+    }, START_DELAY_MS);
+    this.timer.unref?.();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.started = false;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+  }
+
+  refresh(opts?: { force?: boolean }): Promise<PullRequestsView> {
+    if (this.inflight) return this.inflight;
+    if (!opts?.force && this.currentView.at > 0 && this.now() - this.currentView.at < FRESH_MS) {
+      return Promise.resolve(this.view());
+    }
+
+    this.currentView = { ...this.currentView, asking: true };
+    this.emit();
+
+    const flight = this.runRefresh().finally(() => {
+      if (this.inflight === flight) this.inflight = null;
+    });
+    this.inflight = flight;
+    return flight;
+  }
+
+  protected linkOf(repo: string, number: number): PrLink | undefined {
+    return this.links.get(prKey(repo, number));
+  }
+
+  protected liveOf(repo: string, number: number): PrLive | undefined {
+    return this.live.get(prKey(repo, number));
+  }
+
+  protected async tokenFor(repo: string): Promise<string | null> {
+    if (this.knownLogins.length === 0) {
+      const auth = await ghLogins(this.gh);
+      if (auth.trouble) return null;
+      this.knownLogins = auth.logins;
+      this.activeLogin = auth.active;
+    }
+    const owner = ownerOf(repo);
+    const order = this.candidateLogins(owner);
+    if (order.length === 0) return null;
+
+    const remembered = this.accounts[owner];
+    if (remembered && order[0] === remembered) {
+      const token = await this.getToken(remembered, this.gh);
+      if (token) return token;
+    }
+    if (order.length === 1) {
+      return this.getToken(order[0], this.gh);
+    }
+
+    for (const login of order) {
+      const token = await this.getToken(login, this.gh);
+      if (!token) continue;
+      const facts = await mergeFacts(this.gh, token, repo);
+      if (facts) {
+        this.rememberAccount(owner, login);
+        return token;
+      }
+    }
+    return null;
+  }
+
+  protected async sawMerged(link: PrLink, live: PrLive): Promise<void> {
+    const mergedAt = (live.mergedAt ? parseDateMs(live.mergedAt) : 0) || this.now();
+    const closed: PrLink = { ...link, at: this.now(), mergedAt };
+    appendPrLink(this.store.productDir(link.product), closed);
+    this.links.set(prKey(link.repo, link.number), closed);
+  }
+
+  private emit(): void {
+    this.changed?.(this.view());
+  }
+
+  private accountsPath(): string {
+    return path.join(this.userDir, ACCOUNTS_FILE);
+  }
+
+  private readAccounts(): Record<string, string> {
+    try {
+      const raw: unknown = JSON.parse(fs.readFileSync(this.accountsPath(), 'utf8'));
+      if (!isRecord(raw) || !isRecord(raw.accounts)) return {};
+      const out: Record<string, string> = {};
+      for (const [owner, login] of Object.entries(raw.accounts)) {
+        if (typeof login === 'string' && login) out[owner.toLowerCase()] = login;
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  private rememberAccount(owner: string, login: string): void {
+    const key = owner.toLowerCase();
+    if (!key || !login || this.accounts[key] === login) return;
+    this.accounts[key] = login;
+    const state: AccountsState = { accounts: { ...this.accounts } };
+    try {
+      fs.mkdirSync(this.userDir, { recursive: true });
+      const file = this.accountsPath();
+      const tmp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+      fs.renameSync(tmp, file);
+    } catch (err) {
+      this.log.warn(`pull-requests: could not save account choice: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private candidateLogins(owner: string, foundBy?: string): string[] {
+    const order: string[] = [];
+    const add = (login: string | undefined) => {
+      if (!login || !this.knownLogins.includes(login) || order.includes(login)) return;
+      order.push(login);
+    };
+    add(this.accounts[owner.toLowerCase()]);
+    add(foundBy);
+    add(this.knownLogins.find((l) => l.toLowerCase() === owner.toLowerCase()));
+    add(this.activeLogin);
+    for (const login of this.knownLogins) add(login);
+    return order;
+  }
+
+  private async getToken(login: string, gh: RunGh): Promise<string | null> {
+    const cached = this.tokens.get(login);
+    if (cached) return cached;
+    const token = await ghToken(gh, login);
+    if (token) this.tokens.set(login, token);
+    return token;
+  }
+
+  private scheduleNext(): void {
+    if (!this.started || this.stopped) return;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    const hasPending = this.currentView.rows.some((r) => r.why.includes('pending'));
+    const delay = hasPending
+      ? POLL_PENDING_MS
+      : this.currentView.rows.length > 0
+        ? POLL_ACTIVE_MS
+        : POLL_IDLE_MS;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      if (this.stopped) return;
+      void this.refresh({ force: true }).catch((err: unknown) => {
+        this.log.warn(`pull-requests: refresh failed: ${err instanceof Error ? err.message : String(err)}`);
+      });
+    }, delay);
+    this.timer.unref?.();
+  }
+
+  private finish(view: PullRequestsView): PullRequestsView {
+    this.currentView = view;
+    this.emit();
+    this.scheduleNext();
+    return this.view();
+  }
+
+  private async runRefresh(): Promise<PullRequestsView> {
+    let sawOffline = false;
+    let anyNetworkSuccess = false;
+    const trackedGh: RunGh = async (args, opts) => {
+      const res = await this.gh(args, opts);
+      if (res.code === 0) {
+        if (args[0] !== 'auth') anyNetworkSuccess = true;
+      } else if (looksOffline(res)) {
+        sawOffline = true;
+      }
+      return res;
+    };
+
+    const auth = await ghLogins(trackedGh);
+    if (auth.trouble === 'no-gh') {
+      return this.finish({ rows: [], at: this.now(), asking: false, trouble: 'no-gh' });
+    }
+    if (auth.trouble === 'signed-out') {
+      if (sawOffline) {
+        return this.finish({ rows: this.currentView.rows, at: this.now(), asking: false, trouble: 'offline' });
+      }
+      return this.finish({ rows: [], at: this.now(), asking: false, trouble: 'signed-out' });
+    }
+    this.knownLogins = auth.logins;
+    this.activeLogin = auth.active;
+
+    const products = this.store.listProducts();
+    const items = this.store.listItems(this.now());
+    const itemsByKey = new Map<string, PrItem>();
+    const itemsByProduct = new Map<string, PrItem[]>();
+    for (const item of items) {
+      itemsByKey.set(`${item.product}/${item.id}`, item);
+      const list = itemsByProduct.get(item.product);
+      if (list) list.push(item);
+      else itemsByProduct.set(item.product, [item]);
+    }
+
+    // Fold every product's link log; keep terminal entries so closed/merged PRs stay closed.
+    const allLines: PrLink[] = [];
+    for (const product of products) {
+      try {
+        allLines.push(...readPrLinks(this.store.productDir(product.slug)));
+      } catch (err) {
+        this.log.warn(`pull-requests: could not read links for ${product.slug}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    const foldedLinks = foldLinks(allLines);
+    this.links = foldedLinks;
+
+    // Pre-scan title, label and body (never notes/results) for PR URLs.
+    const mentions = new Map<string, { item: PrItem; repo: string; number: number; url: string }>();
+    for (const item of items) {
+      const text = [item.title, item.label, item.body]
+        .filter((s): s is string => typeof s === 'string' && s.length > 0)
+        .join('\n');
+      if (!text) continue;
+      for (const parsed of allPrUrls(text)) {
+        const key = prKey(parsed.repo, parsed.number);
+        const held = mentions.get(key);
+        if (!held || (item.createdAt ?? 0) > (held.item.createdAt ?? 0)) {
+          mentions.set(key, { item, ...parsed });
+        }
+      }
+    }
+
+    // Collect every PR to ask GitHub about: open links, every login's open PRs, and mentioned URLs.
+    const targets = new Map<string, { repo: string; number: number; foundBy?: string }>();
+    for (const [key, link] of foldedLinks) {
+      if (link.mergedAt !== undefined || link.closedAt !== undefined) continue;
+      targets.set(key, { repo: link.repo, number: link.number });
+    }
+    for (const login of this.knownLogins) {
+      const token = await this.getToken(login, trackedGh);
+      if (!token) continue;
+      const mine = await searchMine(trackedGh, token);
+      for (const hit of mine) {
+        const key = prKey(hit.repo, hit.number);
+        const existing = targets.get(key);
+        if (existing) {
+          if (!existing.foundBy) existing.foundBy = login;
+        } else {
+          targets.set(key, { repo: hit.repo, number: hit.number, foundBy: login });
+        }
+      }
+    }
+    for (const [key, mention] of mentions) {
+      const existingLink = foldedLinks.get(key);
+      if (existingLink && (existingLink.mergedAt !== undefined || existingLink.closedAt !== undefined)) continue;
+      if (!targets.has(key)) {
+        targets.set(key, { repo: mention.repo, number: mention.number });
+      }
+    }
+
+    const targetList = [...targets.values()];
+    const fetchedList = await mapLimit(targetList, CONCURRENCY, (target) =>
+      this.readOnePr(target.repo, target.number, target.foundBy, trackedGh),
+    );
+
+    if (sawOffline && !anyNetworkSuccess) {
+      return this.finish({ rows: this.currentView.rows, at: this.now(), asking: false, trouble: 'offline' });
+    }
+
+    const fetched = new Map<string, PrLive>();
+    for (const live of fetchedList) {
+      if (live) fetched.set(prKey(live.repo, live.number), live);
+    }
+    this.live = fetched;
+
+    // Record terminal state changes for linked PRs that merged or closed on GitHub.
+    for (const [key, live] of fetched) {
+      const link = this.links.get(key);
+      if (!link || link.mergedAt !== undefined || link.closedAt !== undefined) continue;
+      if (live.state === 'MERGED') {
+        await this.sawMerged(link, live);
+      } else if (live.state === 'CLOSED') {
+        const closedAt = (live.closedAt ? parseDateMs(live.closedAt) : 0) || this.now();
+        const closedLink: PrLink = { ...link, at: this.now(), closedAt };
+        appendPrLink(this.store.productDir(link.product), closedLink);
+        this.links.set(key, closedLink);
+      }
+    }
+
+    const openLive = [...fetched.values()].filter((p) => p.state === 'OPEN');
+
+    // Tie open PRs that have no folder/agent link yet: folder first, then mention.
+    const needsFolderTie = openLive.some((p) => {
+      const existing = this.links.get(prKey(p.repo, p.number));
+      return !existing || (existing.mergedAt === undefined && existing.closedAt === undefined && TRUST.folder > TRUST[existing.source]);
+    });
+
+    if (needsFolderTie) {
+      const folderMatches = await this.scanProductFolders(products, itemsByProduct);
+      for (const live of openLive) {
+        const key = prKey(live.repo, live.number);
+        const existing = this.links.get(key);
+        if (existing && (existing.mergedAt !== undefined || existing.closedAt !== undefined || TRUST.folder <= TRUST[existing.source])) {
+          continue;
+        }
+        const liveRepo = live.repo.toLowerCase();
+        const hit = folderMatches.find((m) => m.repo === liveRepo && m.branch === live.head);
+        if (!hit) continue;
+        const newLink: PrLink = {
+          repo: live.repo,
+          number: live.number,
+          url: live.url,
+          product: hit.product,
+          thread: hit.thread,
+          head: live.head,
+          source: 'folder',
+          at: this.now(),
+        };
+        appendPrLink(this.store.productDir(hit.product), newLink);
+        this.links.set(key, newLink);
+      }
+    }
+
+    for (const live of openLive) {
+      const key = prKey(live.repo, live.number);
+      if (this.links.has(key)) continue;
+      const mention = mentions.get(key);
+      if (!mention) continue;
+      const newLink: PrLink = {
+        repo: live.repo,
+        number: live.number,
+        url: live.url,
+        product: mention.item.product,
+        thread: mention.item.id,
+        ...(live.head ? { head: live.head } : {}),
+        source: 'mention',
+        at: this.now(),
+      };
+      appendPrLink(this.store.productDir(mention.item.product), newLink);
+      this.links.set(key, newLink);
+    }
+
+    const rows: PrRow[] = [];
+    for (const live of openLive) {
+      const key = prKey(live.repo, live.number);
+      const { group, why } = sortOf(live);
+      const link = this.links.get(key);
+      let thread: PrRow['thread'];
+      if (link && link.mergedAt === undefined && link.closedAt === undefined) {
+        const item = itemsByKey.get(`${link.product}/${link.thread}`);
+        if (item) {
+          thread = {
+            product: link.product,
+            id: item.id,
+            title: item.label && item.label.trim() ? item.label : (item.title ?? ''),
+            status: item.status ?? '',
+            source: link.source,
+          };
+        }
+      }
+      rows.push({
+        repo: live.repo,
+        number: live.number,
+        url: live.url,
+        title: live.title,
+        createdAt: live.createdAt,
+        base: live.base,
+        group,
+        why,
+        failing: [...live.checks.failed],
+        canMerge: group === 'ready',
+        canSendBack: Boolean(thread) && threadCanFix(why),
+        ...(thread ? { thread } : {}),
+      });
+    }
+
+    rows.sort((a, b) => {
+      const groupDiff = GROUP_RANK[a.group] - GROUP_RANK[b.group];
+      if (groupDiff !== 0) return groupDiff;
+      const timeDiff = parseDateMs(b.createdAt) - parseDateMs(a.createdAt);
+      if (timeDiff !== 0) return timeDiff;
+      return b.number - a.number;
+    });
+
+    return this.finish({ rows, at: this.now(), asking: false });
+  }
+
+  private async readOnePr(
+    repo: string,
+    number: number,
+    foundBy: string | undefined,
+    trackedGh: RunGh,
+  ): Promise<PrLive | null> {
+    const owner = ownerOf(repo);
+    const order = this.candidateLogins(owner, foundBy);
+    let hitOffline = false;
+    const probeGh: RunGh = async (args, opts) => {
+      const res = await trackedGh(args, opts);
+      if (res.code !== 0 && looksOffline(res)) hitOffline = true;
+      return res;
+    };
+
+    try {
+      for (const login of order) {
+        const token = await this.getToken(login, probeGh);
+        if (!token) continue;
+        const first = await viewPr(probeGh, token, repo, number);
+        if (first) {
+          this.rememberAccount(owner, login);
+          if (first.state === 'OPEN' && first.mergeable === 'UNKNOWN') {
+            await this.wait(UNKNOWN_RETRY_MS);
+            const again = await viewPr(probeGh, token, repo, number);
+            return again ?? first;
+          }
+          return first;
+        }
+        if (hitOffline) return null;
+      }
+      if (!hitOffline) {
+        this.log.warn(`pull-requests: could not read ${repo}#${number}`);
+      }
+      return null;
+    } catch (err) {
+      this.log.warn(`pull-requests: failed reading ${repo}#${number}: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+  }
+
+  private async scanProductFolders(
+    products: ReadonlyArray<PrProduct>,
+    itemsByProduct: Map<string, PrItem[]>,
+  ): Promise<FolderMatch[]> {
+    const matches: FolderMatch[] = [];
+    for (const product of products) {
+      const repoFolder = this.repoFolderOf(product.slug);
+      if (!repoFolder) continue;
+      const productItems = itemsByProduct.get(product.slug);
+      if (!productItems || productItems.length === 0) continue;
+
+      const [worktrees, originRes] = await Promise.all([
+        foldersOf(this.git, repoFolder),
+        this.git(['-C', repoFolder, 'remote', 'get-url', 'origin']),
+      ]);
+      if (originRes.code !== 0 || worktrees.length === 0) continue;
+      const repo = repoOfRemote(originRes.out.trim());
+      if (!repo) continue;
+
+      const itemByFolder = new Map<string, PrItem>();
+      for (const item of productItems) {
+        const folderName = taskFolderName(item.id);
+        if (folderName) itemByFolder.set(folderName, item);
+      }
+
+      const repoLower = repo.toLowerCase();
+      for (const wt of worktrees) {
+        const item = itemByFolder.get(path.basename(wt.folder));
+        if (!item) continue;
+        matches.push({ product: product.slug, thread: item.id, repo: repoLower, branch: wt.branch });
+      }
+    }
+    return matches;
+  }
+}
