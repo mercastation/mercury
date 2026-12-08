@@ -36,6 +36,21 @@ describe('sorting an open pull request into ready, blocked or draft', () => {
       expected: { group: 'ready', why: [] },
     },
     {
+      name: 'a pull request with HAS_HOOKS is ready',
+      patch: { mergeStateStatus: 'HAS_HOOKS' },
+      expected: { group: 'ready', why: [] },
+    },
+    {
+      name: 'MERGEABLE with UNKNOWN mergeStateStatus waits as pending',
+      patch: { mergeable: 'MERGEABLE', mergeStateStatus: 'UNKNOWN' },
+      expected: { group: 'blocked', why: ['pending'] },
+    },
+    {
+      name: 'MERGEABLE with UNSTABLE and no failing checks waits as pending',
+      patch: { mergeable: 'MERGEABLE', mergeStateStatus: 'UNSTABLE', checks: { failed: [], pending: 0, passed: 0 } },
+      expected: { group: 'blocked', why: ['pending'] },
+    },
+    {
       name: 'a conflicting pull request is blocked by conflict',
       patch: { mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' },
       expected: { group: 'blocked', why: ['conflict'] },

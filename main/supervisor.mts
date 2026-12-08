@@ -13792,8 +13792,8 @@ export class Supervisor {
       this.memoryGateTurnEnded(session);
       session.exitFailed = !!(signal || code !== 0 || session.transportFault || session.resultIsError || session.result == null);
       this.count?.('run_finished', runEndedProps(session, Date.now()));
-      // MERCURY: tie a pushed branch's open PR to this thread right after its run finishes.
-      void this.pullRequests?.runEnded(item, product.slug, cwd || (() => { try { return taskFolderPath(this.productFolder(product), item.id); } catch { return null; } })()).catch(() => {});
+      // MERCURY: tie a pushed branch's open PR to this thread right after a local run finishes.
+      void this.pullRequests?.runEnded(item, product.slug, session.cloud ? null : (cwd || (() => { try { return taskFolderPath(this.productFolder(product), item.id); } catch { return null; } })())).catch(() => {});
       this._recordRun(item, session);
       this._noteCloudNoRoom(session, code);
       this._noteCloudOutcome(session, code, signal);

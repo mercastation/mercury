@@ -170,4 +170,60 @@ describe('listing open pull requests authored by the user with no thread', () =>
     expect(folded.get(prKey('acme/shop', 20))?.mergedAt).toBe(Date.parse('2026-12-01T12:00:00Z'));
     expect(folded.get(prKey('acme/shop', 21))?.closedAt).toBe(Date.parse('2026-12-01T12:05:00Z'));
   });
+
+  it('re-ties a closed-then-reopened pull request back to its thread on the next refresh', async () => {
+    appendPrLink(productDir, {
+      repo: 'acme/shop', number: 30, url: 'https://github.com/acme/shop/pull/30',
+      product: 'shop', thread: 'w-reopen', source: 'agent', at: T0 - 10_000,
+    });
+    const store: PrStore = {
+      listProducts: () => [{ slug: 'shop', repoPath: null }],
+      listItems: () => [{ product: 'shop', id: 'w-reopen', title: 'Reopened feature', status: 'open', createdAt: T0 - 20_000 }],
+      productDir: () => productDir,
+    };
+
+    let state: 'CLOSED' | 'OPEN' = 'CLOSED';
+    let clock = T0;
+    const gh: RunGh = async (args) => {
+      if (args[0] === 'auth' && args[1] === 'status') {
+        return { code: 0, out: JSON.stringify({ hosts: { 'github.com': [{ state: 'success', active: true, login: 'octo' }] } }) };
+      }
+      if (args[0] === 'auth' && args[1] === 'token') return { code: 0, out: 'tok-octo\n' };
+      if (args[0] === 'search') {
+        return {
+          code: 0,
+          out: state === 'OPEN'
+            ? JSON.stringify([{ number: 30, url: 'https://github.com/acme/shop/pull/30', repository: { nameWithOwner: 'acme/shop' } }])
+            : '[]',
+        };
+      }
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          code: 0,
+          out: JSON.stringify(rawPr({
+            number: 30,
+            url: 'https://github.com/acme/shop/pull/30',
+            state,
+            ...(state === 'CLOSED' ? { closedAt: '2026-12-01T12:05:00Z' } : { mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' }),
+          })),
+        };
+      }
+      return { code: 1, out: '' };
+    };
+    const git: RunGit = async () => ({ code: 128, out: '' });
+
+    const watcher = new PullRequests({ store, userDir, repoFolderOf: () => null, gh, git, now: () => clock });
+    const v1 = await watcher.refresh();
+    expect(v1.rows).toEqual([]);
+
+    state = 'OPEN';
+    clock += 60_000;
+    const v2 = await watcher.refresh({ force: true });
+    expect(v2.rows).toHaveLength(1);
+    expect(v2.rows[0]).toMatchObject({
+      number: 30,
+      canSendBack: true,
+      thread: { product: 'shop', id: 'w-reopen', source: 'agent' },
+    });
+  });
 });

@@ -15,7 +15,7 @@ const MAX_BYTES = 16 * 1024 * 1024;
 const SAID_MAX = 300;
 
 const PR_VIEW_FIELDS = [
-  'number', 'url', 'title', 'state', 'isDraft', 'mergeable', 'mergeStateStatus',
+  'number', 'url', 'title', 'state', 'isDraft', 'isCrossRepository', 'mergeable', 'mergeStateStatus',
   'statusCheckRollup', 'reviewDecision', 'baseRefName', 'headRefName', 'headRefOid',
   'createdAt', 'updatedAt', 'mergedAt', 'closedAt', 'mergeCommit',
 ].join(',');
@@ -31,7 +31,7 @@ const FAILED_CONCLUSIONS = new Set([
 
 const PUSH_PERMISSIONS = new Set(['WRITE', 'MAINTAIN', 'ADMIN']);
 
-const OFFLINE_PATTERN = /error connecting|dial tcp|no such host|could not resolve host|timeout/i;
+const OFFLINE_PATTERN = /error connecting|dial tcp|no such host|could not resolve host|context deadline exceeded|Client\.Timeout|ETIMEDOUT|ENOTFOUND|ECONNRESET|network is unreachable/i;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -142,14 +142,14 @@ export async function ghToken(gh: RunGh, login: string): Promise<string | null> 
   return token || null;
 }
 
-/** Open pull requests authored by the token's account across GitHub. */
+/** Open pull requests authored by the token's account (or active account if token is undefined) across GitHub. */
 export async function searchMine(
   gh: RunGh,
-  token: string,
+  token: string | undefined,
 ): Promise<{ repo: string; number: number; url: string }[]> {
   const res = await gh(
     ['search', 'prs', '--author=@me', '--state=open', '--limit', '50', '--json', 'number,url,repository'],
-    { token },
+    token ? { token } : undefined,
   );
   if (res.code !== 0) return [];
   const parsed = parseJson(res.out);
@@ -237,6 +237,7 @@ export function liveFrom(raw: unknown, repo: string): PrLive | null {
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
   };
 
+  if (typeof raw.isCrossRepository === 'boolean') live.isCrossRepository = raw.isCrossRepository;
   if (typeof raw.mergedAt === 'string' && raw.mergedAt) live.mergedAt = raw.mergedAt;
   if (typeof raw.closedAt === 'string' && raw.closedAt) live.closedAt = raw.closedAt;
   if (isRecord(raw.mergeCommit) && typeof raw.mergeCommit.oid === 'string' && raw.mergeCommit.oid) {
@@ -247,11 +248,11 @@ export function liveFrom(raw: unknown, repo: string): PrLive | null {
 
 export async function viewPr(
   gh: RunGh,
-  token: string,
+  token: string | undefined,
   repo: string,
   number: number,
 ): Promise<PrLive | null> {
-  const res = await gh(['pr', 'view', String(number), '--repo', repo, '--json', PR_VIEW_FIELDS], { token });
+  const res = await gh(['pr', 'view', String(number), '--repo', repo, '--json', PR_VIEW_FIELDS], token ? { token } : undefined);
   if (res.code !== 0) return null;
   return liveFrom(parseJson(res.out), repo);
 }
@@ -259,7 +260,7 @@ export async function viewPr(
 /** Finds the open PR for a branch on the repo itself, ignoring forks that reuse the branch name. */
 export async function prOfBranch(
   gh: RunGh,
-  token: string,
+  token: string | undefined,
   repo: string,
   branch: string,
 ): Promise<{ number: number; url: string } | null> {
@@ -267,7 +268,7 @@ export async function prOfBranch(
   if (!owner) return null;
   const res = await gh(
     ['pr', 'list', '--repo', repo, '--head', branch, '--state', 'open', '--limit', '5', '--json', 'number,url,headRefName,headRepositoryOwner'],
-    { token },
+    token ? { token } : undefined,
   );
   if (res.code !== 0) return null;
   const parsed = parseJson(res.out);
@@ -286,10 +287,10 @@ export async function prOfBranch(
 
 export async function mergeFacts(
   gh: RunGh,
-  token: string,
+  token: string | undefined,
   repo: string,
 ): Promise<(MergeFacts & { canPush: boolean }) | null> {
-  const res = await gh(['repo', 'view', repo, '--json', REPO_VIEW_FIELDS], { token });
+  const res = await gh(['repo', 'view', repo, '--json', REPO_VIEW_FIELDS], token ? { token } : undefined);
   if (res.code !== 0) return null;
   const parsed = parseJson(res.out);
   if (!isRecord(parsed)) return null;
@@ -315,15 +316,19 @@ export async function mergeFacts(
 /** Merges a PR at the exact head commit seen by the user; never bypasses rules or auto-merges. */
 export async function mergePr(
   gh: RunGh,
-  token: string,
+  token: string | undefined,
   repo: string,
   number: number,
   method: 'squash' | 'merge' | 'rebase',
   headOid: string,
 ): Promise<PrActionResult> {
+  const oid = headOid.trim();
+  if (!oid) {
+    return { ok: false, said: 'GitHub did not say which commit this is. Try again.' };
+  }
   const res = await gh(
-    ['pr', 'merge', String(number), '--repo', repo, `--${method}`, '--match-head-commit', headOid],
-    { token },
+    ['pr', 'merge', String(number), '--repo', repo, `--${method}`, '--match-head-commit', oid],
+    token ? { token } : undefined,
   );
   if (res.code === 0) return { ok: true };
   const said = res.out.trim().slice(0, SAID_MAX);

@@ -88,7 +88,7 @@ describe('folding pull-request link lines by source trust', () => {
     expect(folded.get(prKey('acme/app', 12))?.product).toBe('alpha');
   });
 
-  it('treats mergedAt and closedAt as terminal and ignores later lines', () => {
+  it('keeps mergedAt final, lets a later line after closedAt reopen, and sorts lines stably by at', () => {
     const merged = foldLinks([
       link({ thread: 'w-1', source: 'folder', at: T0 }),
       link({ thread: 'w-1', source: 'folder', at: T0 + MIN, mergedAt: T0 + MIN }),
@@ -99,13 +99,36 @@ describe('folding pull-request link lines by source trust', () => {
       mergedAt: T0 + MIN,
     });
 
-    const closed = foldLinks([
+    // After closedAt, a later line with greater at and no closedAt ties the PR again.
+    const reopened = foldLinks([
       link({ thread: 'w-1', source: 'mention', at: T0, closedAt: T0 }),
       link({ thread: 'w-2', source: 'agent', at: T0 + MIN }),
     ]);
-    expect(closed.get(prKey('acme/app', 12))).toMatchObject({
+    expect(reopened.get(prKey('acme/app', 12))).toMatchObject({
+      thread: 'w-2',
+      source: 'agent',
+      at: T0 + MIN,
+    });
+    expect(reopened.get(prKey('acme/app', 12))?.closedAt).toBeUndefined();
+
+    // A line at the same timestamp as closedAt does not reopen it.
+    const stillClosed = foldLinks([
+      link({ thread: 'w-1', source: 'folder', at: T0, closedAt: T0 }),
+      link({ thread: 'w-2', source: 'agent', at: T0 }),
+    ]);
+    expect(stillClosed.get(prKey('acme/app', 12))).toMatchObject({
       thread: 'w-1',
       closedAt: T0,
+    });
+
+    // Lines from multiple products arrive out of chronological order; stable sort by `at` decides winner.
+    const crossProduct = foldLinks([
+      link({ product: 'beta', thread: 'w-newer', source: 'folder', at: T0 + 2 * MIN }),
+      link({ product: 'alpha', thread: 'w-older', source: 'folder', at: T0 }),
+    ]);
+    expect(crossProduct.get(prKey('acme/app', 12))).toMatchObject({
+      product: 'beta',
+      thread: 'w-newer',
     });
   });
 

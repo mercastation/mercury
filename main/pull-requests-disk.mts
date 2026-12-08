@@ -30,13 +30,14 @@ function parseLine(raw: string): PrLink | null {
   const { repo, number, thread, url, product, head, source, at, mergedAt, closedAt } = parsed;
   if (typeof repo !== 'string' || !repo) return null;
   if (typeof number !== 'number' || !Number.isInteger(number) || number <= 0) return null;
+  if (typeof product !== 'string' || !product.trim()) return null;
   if (typeof thread !== 'string' || !thread) return null;
 
   const link: PrLink = {
     repo,
     number,
     url: typeof url === 'string' && url ? url : `https://github.com/${repo}/pull/${number}`,
-    product: typeof product === 'string' ? product : '',
+    product,
     thread,
     source: asSource(source),
     at: typeof at === 'number' && Number.isFinite(at) ? at : 0,

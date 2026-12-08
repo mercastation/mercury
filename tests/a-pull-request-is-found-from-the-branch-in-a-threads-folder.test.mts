@@ -144,4 +144,52 @@ describe('tying an unlinked pull request from a thread worktree folder', () => {
       source: 'folder',
     });
   });
+
+  it('never ties a cross-repository (fork) PR by folder branch match', async () => {
+    const store: PrStore = {
+      listProducts: () => [{ slug: 'shop', repoPath: '/repos/shop' }],
+      listItems: () => [{ product: 'shop', id: 'w-cart-1', title: 'Add the cart', status: 'open', createdAt: T0 }],
+      productDir: () => productDir,
+    };
+    const gh: RunGh = async (args) => {
+      if (args[0] === 'auth' && args[1] === 'status') {
+        return { code: 0, out: JSON.stringify({ hosts: { 'github.com': [{ state: 'success', active: true, login: 'octo' }] } }) };
+      }
+      if (args[0] === 'auth' && args[1] === 'token') return { code: 0, out: 'tok-octo\n' };
+      if (args[0] === 'search') {
+        return { code: 0, out: JSON.stringify([{ number: 99, url: 'https://github.com/acme/shop/pull/99', repository: { nameWithOwner: 'acme/shop' } }]) };
+      }
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          code: 0,
+          out: JSON.stringify({
+            number: 99, url: 'https://github.com/acme/shop/pull/99', title: 'Fork PR with colliding branch',
+            state: 'OPEN', isDraft: false, isCrossRepository: true, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN',
+            statusCheckRollup: [], reviewDecision: 'APPROVED',
+            baseRefName: 'main', headRefName: 'feat/cart-renamed', headRefOid: 'oid-99',
+            createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:05:00Z',
+          }),
+        };
+      }
+      return { code: 1, out: '' };
+    };
+    const git: RunGit = async (args) => {
+      if (args.includes('worktree')) {
+        return {
+          code: 0,
+          out: 'worktree /repos/shop/.claude/worktrees/w-cart-1\nHEAD 2222\nbranch refs/heads/feat/cart-renamed\n\n',
+        };
+      }
+      if (args.includes('get-url')) return { code: 0, out: 'git@github.com:acme/shop.git\n' };
+      return { code: 1, out: '' };
+    };
+
+    const watcher = new PullRequests({
+      store, userDir, repoFolderOf: () => '/repos/shop', gh, git, now: () => T0,
+    });
+    const view = await watcher.refresh();
+    expect(view.rows).toHaveLength(1);
+    expect(view.rows[0].thread).toBeUndefined();
+    expect(readPrLinks(productDir)).toEqual([]);
+  });
 });

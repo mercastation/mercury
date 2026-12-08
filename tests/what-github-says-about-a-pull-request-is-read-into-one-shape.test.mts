@@ -141,11 +141,16 @@ describe('extracting owner/name from git remote URLs', () => {
 });
 
 describe('recognizing offline errors from gh output', () => {
-  it('flags connection and DNS errors on non-zero exits only', () => {
+  it('flags connection and DNS errors on non-zero exits only and ignores bare timeout words', () => {
     expect(looksOffline({ code: 1, out: 'error connecting to api.github.com' })).toBe(true);
     expect(looksOffline({ code: 1, out: 'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host' })).toBe(true);
     expect(looksOffline({ code: 1, out: 'Could not resolve host: github.com' })).toBe(true);
     expect(looksOffline({ code: 1, out: 'context deadline exceeded (Client.Timeout exceeded)' })).toBe(true);
+    expect(looksOffline({ code: 1, out: 'connect ETIMEDOUT 140.82.112.6:443' })).toBe(true);
+    expect(looksOffline({ code: 1, out: 'getaddrinfo ENOTFOUND api.github.com' })).toBe(true);
+    expect(looksOffline({ code: 1, out: 'read ECONNRESET' })).toBe(true);
+    expect(looksOffline({ code: 1, out: 'dial tcp: network is unreachable' })).toBe(true);
+    expect(looksOffline({ code: 1, out: 'HTTP 422: check timeout parameter' })).toBe(false);
     expect(looksOffline({ code: 1, out: 'HTTP 404: Not Found' })).toBe(false);
     expect(looksOffline({ code: 0, out: '{"title":"Fix dial tcp timeout"}' })).toBe(false);
   });
@@ -269,6 +274,18 @@ describe('querying PRs and merge actions through a fake gh runner', () => {
       ok: false,
       said: 'Pull request acme/shop#17 is not mergeable: the head commit changed',
     });
+
+    let emptyCalled = false;
+    const guardGh: RunGh = async () => { emptyCalled = true; return { code: 0, out: '' }; };
+    expect(await mergePr(guardGh, 'tok-merge-9', 'acme/shop', 17, 'squash', '')).toEqual({
+      ok: false,
+      said: 'GitHub did not say which commit this is. Try again.',
+    });
+    expect(await mergePr(guardGh, 'tok-merge-9', 'acme/shop', 17, 'squash', '   ')).toEqual({
+      ok: false,
+      said: 'GitHub did not say which commit this is. Try again.',
+    });
+    expect(emptyCalled).toBe(false);
   });
 
   it('passes tokens only in opts (never in args) for searchMine, viewPr, mergeFacts and reads ghToken', async () => {
@@ -313,6 +330,11 @@ describe('querying PRs and merge actions through a fake gh runner', () => {
       { repo: 'acme/shop', number: 3, url: 'https://github.com/acme/shop/pull/3' },
     ]);
     expect((await viewPr(gh, 'tok-only-in-opts', 'acme/shop', 3))?.title).toBe('Add the cart');
+    const viewCall = seen.find((c) => c.args[0] === 'pr' && c.args[1] === 'view');
+    expect(viewCall?.args).toContain('number,url,title,state,isDraft,isCrossRepository,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,baseRefName,headRefName,headRefOid,createdAt,updatedAt,mergedAt,closedAt,mergeCommit');
+    expect(liveFrom({
+      number: 4, url: 'https://github.com/acme/shop/pull/4', title: 'Fork PR', state: 'OPEN', isCrossRepository: true,
+    }, 'acme/shop')?.isCrossRepository).toBe(true);
     expect(await mergeFacts(gh, 'tok-only-in-opts', 'acme/shop')).toEqual({
       squash: true, merge: false, rebase: true, preferred: 'SQUASH', canPush: true,
     });

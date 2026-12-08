@@ -165,7 +165,7 @@ export function PullsList({ view, now, items, onOpenThread, onOpenLink, onMerge,
   </div>;
 
   if (view === null) {
-    return <div className="list th-table">
+    return <div className="list th-table pr-table">
       {head}
       <div className="th-empty"><span>Loading pull requests…</span></div>
     </div>;
@@ -173,7 +173,7 @@ export function PullsList({ view, now, items, onOpenThread, onOpenLink, onMerge,
 
   const trouble = troubleWords(view.trouble);
   if (trouble && (view.trouble === 'no-gh' || view.trouble === 'signed-out')) {
-    return <div className="list th-table">
+    return <div className="list th-table pr-table">
       {head}
       <div className="th-empty pr-empty">
         <span>{trouble.words}</span>
@@ -184,7 +184,7 @@ export function PullsList({ view, now, items, onOpenThread, onOpenLink, onMerge,
 
   const sections = sectionsOf(view.rows);
 
-  return <div className="list th-table">
+  return <div className="list th-table pr-table">
     {trouble && view.trouble === 'offline' && <div className="pr-offline">{trouble.words}</div>}
     {head}
     {sections.length === 0

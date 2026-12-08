@@ -88,6 +88,8 @@ describe('reading and appending pull-request links on disk', () => {
         JSON.stringify({ repo: 'acme/app', thread: 'w-1', source: 'agent', at: T0 }),
         JSON.stringify({ repo: 'acme/app', number: 1, source: 'agent', at: T0 }),
         JSON.stringify({ repo: 'acme/app', number: 0, thread: 'w-1', source: 'agent', at: T0 }),
+        JSON.stringify({ repo: 'acme/app', number: 2, product: '', thread: 'w-1', source: 'agent', at: T0 }),
+        JSON.stringify({ repo: 'acme/app', number: 3, thread: 'w-1', source: 'agent', at: T0 }),
         JSON.stringify(valid),
         '',
       ].join('\n'),

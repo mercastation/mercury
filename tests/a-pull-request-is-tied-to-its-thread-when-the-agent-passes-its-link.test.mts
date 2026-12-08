@@ -85,18 +85,59 @@ describe('update_work_item pr parameter', () => {
     expect(readPrLinks(product.dir)).toHaveLength(1);
   });
 
-  it('refuses a link that is not a github.com pull request in words and writes nothing', async () => {
+  it('ignores an invalid pr link without failing the update and writes nothing', async () => {
     const row = work.createItem(product.id, { title: 'Add the cart' }, { source: 'founder' });
     const runUpdate = await makeUpdater(row.id);
 
     const bad = await runUpdate({
       id: row.id,
-      note: 'Should not land on invalid pr.',
-      pr: 'https://github.com/acme/shop/issues/42',
+      note: 'Update still lands even with a GitLab link.',
+      pr: 'https://gitlab.com/acme/shop/-/merge_requests/42',
     });
-    expect(bad.isError).toBe(true);
-    expect(bad.content[0].text).toMatch(/github\.com pull request/i);
+    expect(bad.isError).toBeUndefined();
+    expect(JSON.parse(bad.content[0].text)).toMatchObject({
+      id: row.id,
+      note: 'Update still lands even with a GitLab link.',
+      prIgnored: 'not a github.com pull request link',
+    });
     expect(readPrLinks(product.dir)).toEqual([]);
+  });
+
+  it('ignores pr when updating another thread without blocking the note', async () => {
+    const own = work.createItem(product.id, { title: 'Own thread' }, { source: 'founder' });
+    const other = work.createItem(product.id, { title: 'Other thread' }, { source: 'founder' });
+    const runUpdate = await makeUpdater(own.id);
+
+    const res = await runUpdate({
+      id: other.id,
+      note: 'Cross-thread note.',
+      pr: 'https://github.com/acme/shop/pull/99',
+    });
+    expect(res.isError).toBeUndefined();
+    expect(JSON.parse(res.content[0].text)).toMatchObject({
+      prIgnored: 'a pull request can only be tied to your own thread',
+    });
+    expect(readPrLinks(product.dir)).toEqual([]);
+  });
+
+  it('keeps the update when appending pull-requests.jsonl throws and reports prIgnored', async () => {
+    const row = work.createItem(product.id, { title: 'Unwritable links' }, { source: 'founder' });
+    const runUpdate = await makeUpdater(row.id);
+    const { prLinksFile } = await import('../main/pull-requests-disk.mts');
+    const linksPath = prLinksFile(product.dir);
+    fs.mkdirSync(linksPath, { recursive: true });
+
+    const res = await runUpdate({
+      id: row.id,
+      note: 'Still saved the note.',
+      pr: 'https://github.com/acme/shop/pull/77',
+    });
+    expect(res.isError).toBeUndefined();
+    expect(JSON.parse(res.content[0].text)).toMatchObject({
+      id: row.id,
+      note: 'Still saved the note.',
+      prIgnored: 'could not be saved',
+    });
   });
 });
 

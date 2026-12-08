@@ -29,6 +29,7 @@ export interface PrLive {            // what GitHub says now; kept in memory onl
   repo: string; number: number; url: string; title: string;
   state: 'OPEN' | 'MERGED' | 'CLOSED';
   isDraft: boolean;
+  isCrossRepository?: boolean;
   mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
   mergeStateStatus: string;          // GitHub's word: CLEAN, DIRTY, BEHIND, BLOCKED, UNSTABLE, HAS_HOOKS, DRAFT, UNKNOWN
   checks: { failed: string[]; pending: number; passed: number };
@@ -40,10 +41,11 @@ export interface PrLive {            // what GitHub says now; kept in memory onl
 
 export interface PrRow {             // what the window draws
   repo: string; number: number; url: string; title: string; createdAt: string; base: string;
+  headOid: string;
   group: PrGroup; why: PrWhy[]; failing: string[];
   canMerge: boolean; canSendBack: boolean;
   thread?: { product: string; id: string; title: string; status: string; source: PrSource };
-  busy?: 'merging';
+  busy?: 'merging' | 'sent-back';
 }
 
 export interface PullRequestsView { rows: PrRow[]; at: number; asking: boolean; trouble?: 'no-gh' | 'signed-out' | 'offline' }
@@ -108,19 +110,27 @@ export function allPrUrls(text: string): ParsedPrUrl[] {
 }
 
 /**
- * Folds pull-requests.jsonl lines in file order into the current link per PR.
- * Once a PR is recorded as merged or closed, later lines cannot reopen or move it.
+ * Folds pull-requests.jsonl lines sorted stably by `at` into the current link per PR.
+ * Only `mergedAt` is final; after `closedAt`, a later line with a greater `at` and no
+ * `closedAt` ties a reopened PR again.
  */
 export function foldLinks(lines: PrLink[]): Map<string, PrLink> {
+  const ordered = [...lines].sort((a, b) => a.at - b.at);
   const folded = new Map<string, PrLink>();
-  for (const line of lines) {
+  for (const line of ordered) {
     const key = prKey(line.repo, line.number);
     const prev = folded.get(key);
     if (!prev) {
       folded.set(key, { ...line });
       continue;
     }
-    if (prev.mergedAt !== undefined || prev.closedAt !== undefined) continue;
+    if (prev.mergedAt !== undefined) continue;
+    if (prev.closedAt !== undefined) {
+      if (line.closedAt === undefined && line.mergedAt === undefined && line.at > prev.at) {
+        folded.set(key, { ...line });
+      }
+      continue;
+    }
 
     if (prev.product === line.product && prev.thread === line.thread) {
       // Same thread: newer fields win, while keeping whichever source is stronger.
@@ -170,7 +180,10 @@ export function sortOf(live: PrLive): { group: PrGroup; why: PrWhy[] } {
   if (live.mergeStateStatus === 'BLOCKED' && why.length === 0) {
     why.push('rules');
   }
-  if (live.checks.pending > 0 || (live.mergeable === 'UNKNOWN' && why.length === 0)) {
+  if (
+    live.checks.pending > 0
+    || (why.length === 0 && (live.mergeable === 'UNKNOWN' || (live.mergeStateStatus !== 'CLEAN' && live.mergeStateStatus !== 'HAS_HOOKS')))
+  ) {
     why.push('pending');
   }
   return { group: why.length > 0 ? 'blocked' : 'ready', why };

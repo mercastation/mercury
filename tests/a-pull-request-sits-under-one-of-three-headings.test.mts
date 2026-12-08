@@ -29,6 +29,7 @@ function makeRow(over: Partial<PrRow> = {}): PrRow {
     title: 'Add the cart',
     createdAt: '2026-10-10T12:00:00.000Z',
     base: 'main',
+    headOid: 'oid-42',
     group: 'ready',
     why: [],
     failing: [],

@@ -4,6 +4,8 @@
 
 .pr-num { text-decoration: none; }
 .pr-num:hover { color: var(--text-dim); }
+/* PR rows have no face slot, so clear the 35px desktop face gutter from pages.css. */
+.th-table.pr-table .row:not(.th-head) .th-cell-title { padding-left: 0; }
 
 .pr-thread { text-transform: none; letter-spacing: normal; min-width: 0; font-family: inherit; font-size: 13px; }
 .pr-thread-btn { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }

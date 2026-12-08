@@ -3862,7 +3862,7 @@ export default function App() {
     showToast(`Merging #${row.number} in 3 seconds${SAYS_UNDO}`, undefined, MERGE_HOLD_MS);
     const timer = setTimeout(() => {
       mergeHoldTimers.current.delete(key);
-      void api.mergePullRequest({ repo: row.repo, number: row.number }).then(
+      void api.mergePullRequest({ repo: row.repo, number: row.number, headOid: row.headOid }).then(
         (res) => {
           setMergeHeld((was) => cancelMergeHold(was, key));
           if (res.ok) {

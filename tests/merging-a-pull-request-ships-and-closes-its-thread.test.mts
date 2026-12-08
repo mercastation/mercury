@@ -289,4 +289,123 @@ describe('merging a pull request from the PRs place', () => {
     expect(await first).toEqual({ ok: true, said: 'Queued to merge.' });
     expect(shippedCalls).toEqual([]);
   });
+
+  it('refuses mismatched or missing headOid, retries once after 3 s on UNKNOWN mergeable, and carries headOid on PrRow', async () => {
+    const { store } = fakeStore([]);
+    let currentPr = rawPr({ headRefOid: 'oid-fresh' });
+    let views = 0;
+    let mergeCalls = 0;
+    const waited: number[] = [];
+
+    const gh: RunGh = async (args) => {
+      if (args[0] === 'auth' && args[1] === 'status') {
+        return { code: 0, out: JSON.stringify({ hosts: { 'github.com': [{ state: 'success', active: true, login: 'octo' }] } }) };
+      }
+      if (args[0] === 'auth' && args[1] === 'token') return { code: 0, out: 'tok-octo\n' };
+      if (args[0] === 'search') {
+        return { code: 0, out: JSON.stringify([{ number: 15, url: 'https://github.com/acme/shop/pull/15', repository: { nameWithOwner: 'acme/shop' } }]) };
+      }
+      if (args[0] === 'repo' && args[1] === 'view') {
+        return { code: 0, out: JSON.stringify({ squashMergeAllowed: true, mergeCommitAllowed: false, rebaseMergeAllowed: false, viewerPermission: 'WRITE' }) };
+      }
+      if (args[0] === 'pr' && args[1] === 'view') {
+        views += 1;
+        return { code: 0, out: JSON.stringify(currentPr) };
+      }
+      if (args[0] === 'pr' && args[1] === 'merge') {
+        mergeCalls += 1;
+        return { code: 0, out: '' };
+      }
+      return { code: 1, out: '' };
+    };
+
+    const watcher = new PullRequests({
+      store, userDir, repoFolderOf: () => null, gh, git: noGit, now: () => T0,
+      wait: async (ms) => {
+        waited.push(ms);
+        currentPr = rawPr({ headRefOid: 'oid-after-wait', mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN' });
+      },
+    });
+    const view = await watcher.refresh();
+    expect(view.rows[0]?.headOid).toBe('oid-fresh');
+
+    // Changed head since drawn is refused.
+    expect(await watcher.merge({ repo: 'acme/shop', number: 15, headOid: 'oid-stale' })).toEqual({
+      ok: false,
+      said: 'It changed since you looked. Check it again.',
+    });
+
+    // Empty headOid from GitHub is refused.
+    currentPr = rawPr({ headRefOid: '' });
+    expect(await watcher.merge({ repo: 'acme/shop', number: 15 })).toEqual({
+      ok: false,
+      said: 'GitHub did not say which commit this is. Try again.',
+    });
+    expect(mergeCalls).toBe(0);
+
+    // UNKNOWN mergeable waits 3000 ms and re-reads once before deciding.
+    views = 0;
+    currentPr = rawPr({ headRefOid: 'oid-after-wait', mergeable: 'UNKNOWN', mergeStateStatus: 'UNKNOWN' });
+    const res = await watcher.merge({ repo: 'acme/shop', number: 15, headOid: 'oid-after-wait' });
+    expect(waited).toEqual([3000]);
+    expect(views).toBeGreaterThanOrEqual(2);
+    expect(mergeCalls).toBe(1);
+    expect(res.ok).toBe(true);
+  });
+
+  it('IPC merge and send-back accept only valid repos shown in the current view with canMerge/canSendBack and forward headOid', async () => {
+    const { registerIpc } = await import('../main/ipc.mts');
+    const { collectingIpcMain, broadcastingWindow, nodeHost } = await import('../main/serve.mts');
+
+    const rows = [
+      {
+        repo: 'acme/shop', number: 15, url: 'https://github.com/acme/shop/pull/15',
+        title: 'Ready PR', createdAt: '2026-12-01T10:00:00Z', base: 'main', headOid: 'oid-15',
+        group: 'ready' as const, why: [], failing: [], canMerge: true, canSendBack: false,
+      },
+      {
+        repo: 'acme/shop', number: 16, url: 'https://github.com/acme/shop/pull/16',
+        title: 'Blocked PR', createdAt: '2026-12-01T10:00:00Z', base: 'main', headOid: 'oid-16',
+        group: 'blocked' as const, why: ['conflict' as const], failing: [], canMerge: false, canSendBack: true,
+      },
+    ];
+    const mergeCalls: Array<{ repo: string; number: number; headOid?: string }> = [];
+    const sendBackCalls: Array<{ repo: string; number: number }> = [];
+    const fakePr = {
+      view: () => ({ rows, at: T0, asking: false }),
+      opened: async () => ({ rows, at: T0, asking: false }),
+      refresh: async () => ({ rows, at: T0, asking: false }),
+      merge: async (key: { repo: string; number: number; headOid?: string }) => { mergeCalls.push(key); return { ok: true }; },
+      sendBack: async (key: { repo: string; number: number }) => { sendBackCalls.push(key); return { ok: true }; },
+    };
+
+    const ipcMain = collectingIpcMain();
+    registerIpc({
+      store: { listProducts: () => [], listItems: () => [], readItem: () => null } as never,
+      supervisor: { userDir, pullRequests: fakePr } as never,
+      config: { storeRoot: tmp } as never,
+      window: broadcastingWindow(),
+      host: { ...nodeHost(), ipcMain },
+    });
+
+    const mergeHandler = ipcMain.handlers.get('zero:pull-request-merge')!;
+    const sendBackHandler = ipcMain.handlers.get('zero:pull-request-send-back')!;
+
+    // Invalid repo rejected.
+    expect(await mergeHandler(null, { repo: 'not a repo', number: 15 })).toEqual({ ok: false, said: 'Not a pull request.' });
+    expect(await mergeHandler(null, { repo: 'acme/shop/extra', number: 15 })).toEqual({ ok: false, said: 'Not a pull request.' });
+    // Non-string headOid rejected.
+    expect(await mergeHandler(null, { repo: 'acme/shop', number: 15, headOid: 123 })).toEqual({ ok: false, said: 'Not a pull request.' });
+    // Unshown PR or wrong flag rejected.
+    expect(await mergeHandler(null, { repo: 'acme/shop', number: 99 })).toEqual({ ok: false, said: 'This pull request is not ready to merge.' });
+    expect(await mergeHandler(null, { repo: 'acme/shop', number: 16 })).toEqual({ ok: false, said: 'This pull request is not ready to merge.' });
+    expect(await sendBackHandler(null, { repo: 'acme/shop', number: 15 })).toEqual({ ok: false, said: 'This pull request cannot be sent back.' });
+    expect(await sendBackHandler(null, { repo: 'acme/shop', number: 99 })).toEqual({ ok: false, said: 'This pull request cannot be sent back.' });
+
+    // Shown ready PR forwards headOid; shown fixable PR forwards send-back.
+    expect(await mergeHandler(null, { repo: 'acme/shop', number: 15, headOid: 'oid-15' })).toEqual({ ok: true });
+    expect(mergeCalls).toEqual([{ repo: 'acme/shop', number: 15, headOid: 'oid-15' }]);
+    expect(await sendBackHandler(null, { repo: 'acme/shop', number: 16 })).toEqual({ ok: true });
+    expect(sendBackCalls).toEqual([{ repo: 'acme/shop', number: 16 }]);
+  });
 });

@@ -369,18 +369,21 @@ export function buildTools({ holder, ownItem: givenItem, ownProduct = process.en
       },
       run: async ({ id, pr, ...patch }: { id: string; pr?: string } & AgentPatch & { model?: string; effort?: string; blockedBy?: string[] }) => {
         runWords(patch);
-        // MERCURY: validate PR links up front (same throw -> guard pattern as runWords) and record into pull-requests.jsonl.
-        const parsedPr = pr === undefined ? null : parsePrUrl(pr);
-        if (pr !== undefined && !parsedPr) {
-          throw new Error('pr must be a github.com pull request link such as https://github.com/owner/repo/pull/123');
-        }
         if (patch.blockedBy) patch.blockedBy = waitsNamed(patch.blockedBy);
+        // MERCURY: check thread ownership before update so a final status:'done' call still ties its PR.
+        const isOwn = id === ownItem || claims.knows(id);
         const out = noteToAnotherThread(id, patch, { ownItem, mine: claims.knows(id) }) ?? await claims.update(id, patch);
-        if (parsedPr) {
-          const project = listProjects().find((p) => {
-            try { return !!readWorkItem(p.dir, id); } catch { return false; }
-          });
-          if (project) {
+        // MERCURY: tie a github.com PR link only on this session's own thread, never failing the update.
+        if (pr !== undefined) {
+          const reply = (extra: Record<string, string>) => json(out && typeof out === 'object' ? { ...out, ...extra } : out);
+          if (!isOwn) return reply({ prIgnored: 'a pull request can only be tied to your own thread' });
+          const parsedPr = parsePrUrl(pr);
+          if (!parsedPr) return reply({ prIgnored: 'not a github.com pull request link' });
+          try {
+            const project = listProjects().find((p) => {
+              try { return !!readWorkItem(p.dir, id); } catch { return false; }
+            });
+            if (!project) return reply({ prIgnored: 'could not be saved' });
             const existing = foldLinks(readPrLinks(project.dir)).get(prKey(parsedPr.repo, parsedPr.number));
             const alreadyTied = existing !== undefined
               && existing.mergedAt === undefined
@@ -399,8 +402,10 @@ export function buildTools({ holder, ownItem: givenItem, ownProduct = process.en
                 at: Date.now(),
               });
             }
+            return reply({ pr: parsedPr.url });
+          } catch {
+            return reply({ prIgnored: 'could not be saved' });
           }
-          if (out && typeof out === 'object') return json({ ...out, pr: parsedPr.url });
         }
         return json(out);
       },

@@ -131,4 +131,29 @@ describe('tying a pull request when a thread run ends', () => {
     expect(ghCalls).toBe(0);
     expect(readPrLinks(productDir)).toEqual([]);
   });
+
+  it('ties nothing when the run folder is the main checkout or null (cloud run)', async () => {
+    const store: PrStore = {
+      listProducts: () => [{ slug: 'shop', repoPath: '/repos/shop' }],
+      listItems: () => [],
+      productDir: () => productDir,
+    };
+
+    let gitCalls = 0;
+    let ghCalls = 0;
+    const git: RunGit = async () => { gitCalls += 1; return { code: 0, out: 'feat/unrelated\n' }; };
+    const gh: RunGh = async () => { ghCalls += 1; return { code: 0, out: '' }; };
+
+    const watcher = new PullRequests({ store, userDir, repoFolderOf: () => null, gh, git, now: () => T0 });
+    await watcher.runEnded({ id: 'w-chat', baseBranch: null }, 'shop', '/repos/shop');
+    await watcher.runEnded({ id: 'w-chat', baseBranch: null }, 'shop', '/repos/shop/.claude/worktrees/w-other');
+    await watcher.runEnded({ id: 'w-cloud', baseBranch: null }, 'shop', null);
+
+    expect(gitCalls).toBe(0);
+    expect(ghCalls).toBe(0);
+    expect(readPrLinks(productDir)).toEqual([]);
+
+    const supSrc = fs.readFileSync(new URL('../main/supervisor.mts', import.meta.url), 'utf8');
+    expect(supSrc).toMatch(/pullRequests\?\.runEnded\(item,\s*product\.slug,\s*session\.cloud\s*\?\s*null\s*:/);
+  });
 });

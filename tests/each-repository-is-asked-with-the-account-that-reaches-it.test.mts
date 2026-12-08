@@ -151,4 +151,133 @@ describe('choosing and remembering the github.com account per owner', () => {
     await second.refresh();
     expect(attempts['partner-org/sdk']).toEqual(['partner-bot']);
   });
+
+  it('merges using an account with push permission without overwriting the persisted read account', async () => {
+    appendPrLink(productDir, {
+      repo: 'acme/shop', number: 7, url: 'https://github.com/acme/shop/pull/7',
+      product: 'shop', thread: 'w-7', source: 'agent', at: T0,
+    });
+    const store: PrStore = {
+      listProducts: () => [{ slug: 'shop', repoPath: null }],
+      listItems: () => [],
+      productDir: () => productDir,
+    };
+
+    const TOKENS: Record<string, string> = { personal: 'tok-personal', 'acme-bot': 'tok-bot' };
+    const mergedWith: Array<string | undefined> = [];
+    let merged = false;
+    const gh: RunGh = async (args, opts) => {
+      if (args[0] === 'auth' && args[1] === 'status') {
+        return {
+          code: 0,
+          out: JSON.stringify({
+            hosts: {
+              'github.com': [
+                { state: 'success', active: true, login: 'personal' },
+                { state: 'success', active: false, login: 'acme-bot' },
+              ],
+            },
+          }),
+        };
+      }
+      if (args[0] === 'auth' && args[1] === 'token') {
+        const user = args[args.indexOf('--user') + 1];
+        return { code: 0, out: `${TOKENS[user]}\n` };
+      }
+      if (args[0] === 'search') return { code: 0, out: '[]' };
+      if (args[0] === 'pr' && args[1] === 'view') {
+        // Both accounts can view this public repo; personal is tried first and remembered for reading.
+        return {
+          code: 0,
+          out: merged
+            ? JSON.stringify({ ...JSON.parse(openPrJson('acme/shop', 7, 'Public PR')), state: 'MERGED' })
+            : openPrJson('acme/shop', 7, 'Public PR'),
+        };
+      }
+      if (args[0] === 'repo' && args[1] === 'view') {
+        const perm = opts?.token === 'tok-bot' ? 'WRITE' : 'READ';
+        return {
+          code: 0,
+          out: JSON.stringify({
+            squashMergeAllowed: true, mergeCommitAllowed: false, rebaseMergeAllowed: false,
+            viewerPermission: perm,
+          }),
+        };
+      }
+      if (args[0] === 'pr' && args[1] === 'merge') {
+        mergedWith.push(opts?.token);
+        merged = true;
+        return { code: 0, out: '' };
+      }
+      return { code: 1, out: '' };
+    };
+    const git: RunGit = async () => ({ code: 128, out: '' });
+
+    const watcher = new PullRequests({ store, userDir, repoFolderOf: () => null, gh, git, now: () => T0 });
+    await watcher.refresh();
+    expect(JSON.parse(fs.readFileSync(path.join(userDir, 'pull-requests.json'), 'utf8'))).toEqual({
+      accounts: { acme: 'personal' },
+    });
+
+    const res = await watcher.merge({ repo: 'acme/shop', number: 7, headOid: 'oid-7' });
+    expect(res).toEqual({ ok: true });
+    expect(mergedWith).toEqual(['tok-bot']);
+    // Reading account on disk stays personal; merge account is kept separate in memory.
+    expect(JSON.parse(fs.readFileSync(path.join(userDir, 'pull-requests.json'), 'utf8'))).toEqual({
+      accounts: { acme: 'personal' },
+    });
+  });
+
+  it('clears cached tokens on every refresh and falls back to tokenless gh when auth token --user is unavailable', async () => {
+    const store: PrStore = {
+      listProducts: () => [{ slug: 'shop', repoPath: null }],
+      listItems: () => [],
+      productDir: () => productDir,
+    };
+
+    let currentToken = 'tok-v1';
+    const seenTokens: Array<string | undefined> = [];
+    const ghFresh: RunGh = async (args, opts) => {
+      if (args[0] === 'auth' && args[1] === 'status') {
+        return { code: 0, out: JSON.stringify({ hosts: { 'github.com': [{ state: 'success', active: true, login: 'octo' }] } }) };
+      }
+      if (args[0] === 'auth' && args[1] === 'token') return { code: 0, out: `${currentToken}\n` };
+      if (args[0] === 'search') {
+        seenTokens.push(opts?.token);
+        return { code: 0, out: '[]' };
+      }
+      return { code: 1, out: '' };
+    };
+    const git: RunGit = async () => ({ code: 128, out: '' });
+
+    const wFresh = new PullRequests({ store, userDir, repoFolderOf: () => null, gh: ghFresh, git, now: () => T0 });
+    await wFresh.refresh({ force: true });
+    currentToken = 'tok-v2';
+    await wFresh.refresh({ force: true });
+    expect(seenTokens).toEqual(['tok-v1', 'tok-v2']);
+
+    // Older gh where `auth token --user` fails: falls back to running search/view without a token.
+    const oldTokens: Array<string | undefined> = [];
+    const ghOld: RunGh = async (args, opts) => {
+      if (args[0] === 'auth' && args[1] === 'status') {
+        return { code: 0, out: JSON.stringify({ hosts: { 'github.com': [{ state: 'success', active: true, login: 'octo' }] } }) };
+      }
+      if (args[0] === 'auth' && args[1] === 'token') return { code: 1, out: 'unknown flag: --user' };
+      if (args[0] === 'search') {
+        oldTokens.push(opts?.token);
+        return { code: 0, out: JSON.stringify([{ number: 8, url: 'https://github.com/acme/shop/pull/8', repository: { nameWithOwner: 'acme/shop' } }]) };
+      }
+      if (args[0] === 'pr' && args[1] === 'view') {
+        oldTokens.push(opts?.token);
+        return { code: 0, out: openPrJson('acme/shop', 8, 'Old gh PR') };
+      }
+      return { code: 1, out: '' };
+    };
+
+    const wOld = new PullRequests({ store, userDir, repoFolderOf: () => null, gh: ghOld, git, now: () => T0 });
+    const oldView = await wOld.refresh({ force: true });
+    expect(oldView.rows).toHaveLength(1);
+    expect(oldView.rows[0].number).toBe(8);
+    expect(oldTokens).toEqual([undefined, undefined]);
+  });
 });

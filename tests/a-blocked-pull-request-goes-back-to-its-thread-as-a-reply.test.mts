@@ -41,6 +41,7 @@ function row(patch: Partial<PrRow> = {}): PrRow {
     title: 'Add the cart',
     createdAt: '2026-12-01T10:00:00Z',
     base: 'main',
+    headOid: 'oid-24',
     group: 'blocked',
     why: ['conflict'],
     failing: [],
@@ -265,5 +266,100 @@ describe('sending a blocked pull request back to its thread', () => {
       'A PR #27 (https://github.com/acme/shop/pull/27) ainda não pode ser mesclada: tem conflito com main.\n'
       + 'Corrija no ramo dela (feat/carrinho), envie e avise quando estiver pronta para o merge.',
     );
+  });
+
+  it('guards concurrent sends, re-checks fresh PR state, sets busy sent-back, and cools down same head for 10 min', async () => {
+    appendPrLink(productDir, {
+      repo: 'acme/shop', number: 28, url: 'https://github.com/acme/shop/pull/28',
+      product: 'shop', thread: 'w-fix', source: 'agent', head: 'feat/fix', at: T0 - 5_000,
+    });
+    const replies: Array<{ slug: string; id: string; answer?: string }> = [];
+    const items = [
+      { product: 'shop', id: 'w-fix', title: 'Fix tests', status: 'open', createdAt: T0 - 10_000 },
+    ];
+    const store: PrStore = {
+      listProducts: () => [{ slug: 'shop', repoPath: null }],
+      listItems: () => items,
+      productDir: () => productDir,
+      readItem: (slug, id) => items.find((i) => i.product === slug && i.id === id) ?? null,
+      answerItem: (slug, id, input) => { replies.push({ slug, id, answer: input.answer }); },
+    };
+
+    let clock = T0;
+    let currentHead = 'oid-a';
+    let failing = true;
+    let holdView: (() => void) | null = null;
+    let viewGate: Promise<void> | null = null;
+
+    const gh: RunGh = async (args) => {
+      if (args[0] === 'auth' && args[1] === 'status') {
+        return { code: 0, out: JSON.stringify({ hosts: { 'github.com': [{ state: 'success', active: true, login: 'octo' }] } }) };
+      }
+      if (args[0] === 'auth' && args[1] === 'token') return { code: 0, out: 'tok-octo\n' };
+      if (args[0] === 'search') return { code: 0, out: '[]' };
+      if (args[0] === 'pr' && args[1] === 'view') {
+        if (viewGate) await viewGate;
+        return {
+          code: 0,
+          out: JSON.stringify({
+            number: 28, url: 'https://github.com/acme/shop/pull/28', title: 'Fix tests',
+            state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE',
+            mergeStateStatus: failing ? 'UNSTABLE' : 'CLEAN',
+            statusCheckRollup: failing ? [{ name: 'unit-tests', status: 'COMPLETED', conclusion: 'FAILURE' }] : [],
+            reviewDecision: 'APPROVED', baseRefName: 'main', headRefName: 'feat/fix', headRefOid: currentHead,
+            createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:05:00Z',
+          }),
+        };
+      }
+      return { code: 1, out: '' };
+    };
+
+    const watcher = new PullRequests({ store, userDir, repoFolderOf: () => null, gh, git: noGit, now: () => clock });
+    await watcher.refresh();
+
+    // Concurrent sendBack refuses the second call while the first is in flight.
+    viewGate = new Promise<void>((resolve) => { holdView = resolve; });
+    const first = watcher.sendBack({ repo: 'acme/shop', number: 28 });
+    expect(await watcher.sendBack({ repo: 'acme/shop', number: 28 })).toEqual({
+      ok: false,
+      said: 'Already sending.',
+    });
+    holdView!();
+    viewGate = null;
+    expect(await first).toEqual({ ok: true });
+    expect(replies).toHaveLength(1);
+    expect(watcher.view().rows[0]?.busy).toBe('sent-back');
+
+    // Same head within 10 minutes is refused, and refresh preserves busy: 'sent-back'.
+    clock += 5 * 60_000;
+    const midView = await watcher.refresh({ force: true });
+    expect(midView.rows[0]?.busy).toBe('sent-back');
+    expect(await watcher.sendBack({ repo: 'acme/shop', number: 28 })).toEqual({
+      ok: false,
+      said: 'Already sent back. The thread is working on it.',
+    });
+    expect(replies).toHaveLength(1);
+
+    // After a new commit on the same PR, busy clears and sendBack works again; if clean on re-read, it refuses.
+    currentHead = 'oid-b';
+    failing = false;
+    expect(await watcher.sendBack({ repo: 'acme/shop', number: 28 })).toEqual({
+      ok: false,
+      said: 'Nothing here a thread can fix.',
+    });
+    expect(replies).toHaveLength(1);
+
+    // Failing on new head allows sending again; and after 10 min cooldown on same head it also clears.
+    failing = true;
+    const afterNewHead = await watcher.refresh({ force: true });
+    expect(afterNewHead.rows[0]?.busy).toBeUndefined();
+    expect(await watcher.sendBack({ repo: 'acme/shop', number: 28 })).toEqual({ ok: true });
+    expect(replies).toHaveLength(2);
+
+    clock += 10 * 60_000;
+    const afterCooldown = await watcher.refresh({ force: true });
+    expect(afterCooldown.rows[0]?.busy).toBeUndefined();
+    expect(await watcher.sendBack({ repo: 'acme/shop', number: 28 })).toEqual({ ok: true });
+    expect(replies).toHaveLength(3);
   });
 });

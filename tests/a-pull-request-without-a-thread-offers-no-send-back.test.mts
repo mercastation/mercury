@@ -76,6 +76,7 @@ describe('row action buttons in PullsList', () => {
       title: 'Fix cart totals on tax change',
       createdAt: new Date(fixturePullsNow - 3_600_000).toISOString(),
       base: 'main',
+      headOid: 'oid-55',
       group: 'blocked',
       why: ['conflict'],
       failing: [],

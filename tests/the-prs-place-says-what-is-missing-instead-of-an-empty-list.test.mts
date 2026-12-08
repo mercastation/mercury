@@ -138,4 +138,108 @@ describe('trouble states, 30 s freshness and single-flight refresh', () => {
     await watcher.opened();
     expect(statusCalls).toBe(2);
   });
+
+  it('ends cleanly with previous rows when refresh or changed throws, and backs off unreadable PRs with one warning', async () => {
+    let clock = T0;
+    let shouldThrow = false;
+    let readable = false;
+    const warnings: string[] = [];
+    let viewCalls = 0;
+
+    const store: PrStore = {
+      listProducts: () => [{ slug: 'shop', repoPath: null }],
+      listItems: () => {
+        if (shouldThrow) throw new Error('disk exploded');
+        return [
+          { product: 'shop', id: 'w-unreadable', title: 'See https://github.com/acme/secret/pull/99', status: 'open', createdAt: T0 },
+        ];
+      },
+      productDir: () => productDir,
+    };
+
+    const gh: RunGh = async (args) => {
+      if (args[0] === 'auth' && args[1] === 'status') {
+        return { code: 0, out: JSON.stringify({ hosts: { 'github.com': [{ state: 'success', active: true, login: 'octo' }] } }) };
+      }
+      if (args[0] === 'auth' && args[1] === 'token') return { code: 0, out: 'tok-octo\n' };
+      if (args[0] === 'search') {
+        return { code: 0, out: JSON.stringify([{ number: 5, url: 'https://github.com/acme/shop/pull/5', repository: { nameWithOwner: 'acme/shop' } }]) };
+      }
+      if (args[0] === 'pr' && args[1] === 'view') {
+        if (args[2] === '99') {
+          viewCalls += 1;
+          if (!readable) return { code: 1, out: 'HTTP 404: Not Found' };
+          return {
+            code: 0,
+            out: JSON.stringify({
+              number: 99, url: 'https://github.com/acme/secret/pull/99', title: 'Now readable',
+              state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN',
+              statusCheckRollup: [], reviewDecision: 'APPROVED',
+              baseRefName: 'main', headRefName: 'feat/99', headRefOid: 'oid-99',
+              createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z',
+            }),
+          };
+        }
+        return {
+          code: 0,
+          out: JSON.stringify({
+            number: 5, url: 'https://github.com/acme/shop/pull/5', title: 'Good PR',
+            state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN',
+            statusCheckRollup: [], reviewDecision: 'APPROVED',
+            baseRefName: 'main', headRefName: 'feat/5', headRefOid: 'oid-5',
+            createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z',
+          }),
+        };
+      }
+      return { code: 1, out: '' };
+    };
+
+    const watcher = new PullRequests({
+      store,
+      userDir,
+      repoFolderOf: () => null,
+      gh,
+      git: noGit,
+      now: () => clock,
+      log: { warn: (msg: string) => warnings.push(msg) },
+      changed: () => { throw new Error('window closed'); },
+    });
+
+    // First refresh succeeds despite throwing changed(), and warns once for unreadable #99.
+    const v1 = await watcher.refresh({ force: true });
+    expect(v1.asking).toBe(false);
+    expect(v1.rows.map((r) => r.number)).toEqual([5]);
+    expect(viewCalls).toBe(1);
+    expect(warnings.filter((w) => w.includes('acme/secret#99'))).toHaveLength(1);
+
+    // 5 minutes later (within 10 min backoff): #99 is not asked again.
+    clock += 5 * 60_000;
+    await watcher.refresh({ force: true });
+    expect(viewCalls).toBe(1);
+
+    // At 10 minutes: retried once, still fails -> backs off to 20 min, still only 1 warning.
+    clock += 5 * 60_000;
+    await watcher.refresh({ force: true });
+    expect(viewCalls).toBe(2);
+    expect(warnings.filter((w) => w.includes('acme/secret#99'))).toHaveLength(1);
+
+    // 15 minutes later (inside 20 min backoff): skipped.
+    clock += 15 * 60_000;
+    await watcher.refresh({ force: true });
+    expect(viewCalls).toBe(2);
+
+    // 5 minutes later (at 20 min): readable now -> succeeds and clears backoff.
+    clock += 5 * 60_000;
+    readable = true;
+    const vRecovered = await watcher.refresh({ force: true });
+    expect(viewCalls).toBe(3);
+    expect(vRecovered.rows.map((r) => r.number).sort((a, b) => a - b)).toEqual([5, 99]);
+
+    // A throw inside runRefresh still ends with asking: false and keeps previous rows.
+    shouldThrow = true;
+    clock += 60_000;
+    const vThrown = await watcher.refresh({ force: true });
+    expect(vThrown.asking).toBe(false);
+    expect(vThrown.rows.map((r) => r.number).sort((a, b) => a - b)).toEqual([5, 99]);
+  });
 });
