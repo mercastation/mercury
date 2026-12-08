@@ -6,7 +6,8 @@
 //   with title and aria-label "Send back to its thread"
 // - blocked waiting on review -> NO button
 // - blocked without a thread -> NO Send back button
-// - held or busy-merging row -> disabled button reading "Merging…"
+// - held row (during 3s Undo hold) -> disabled button reading "Merge"
+// - sending or busy-merging row -> disabled button reading "Merging…"
 // - busy sent-back row -> disabled button reading "Sent back"
 // - buttons sit at rest in their own trailing .pr-cell-act column after Opened
 import { describe, it, expect } from 'vitest';
@@ -21,7 +22,7 @@ import { fixtureSnapshot } from '../renderer/src/fixtures.ts';
 
 globalThis.React = React;
 
-function renderRows(rows: PrRow[], held: MergeHold = EMPTY_MERGE_HOLD) {
+function renderRows(rows: PrRow[], held: MergeHold = EMPTY_MERGE_HOLD, sending?: ReadonlySet<string>) {
   return renderToStaticMarkup(
     React.createElement(PullsList, {
       view: { rows, at: fixturePullsNow, asking: false },
@@ -31,7 +32,9 @@ function renderRows(rows: PrRow[], held: MergeHold = EMPTY_MERGE_HOLD) {
       onOpenLink() {},
       onMerge() {},
       onSendBack() {},
+      onCheckAgain() {},
       held,
+      sending,
     }),
   );
 }
@@ -104,12 +107,17 @@ describe('row action buttons in PullsList', () => {
     expect(pullsCss).toMatch(/\.pr-cell-act\s+\.th-row-act\s*\{[^}]*opacity:\s*1[^}]*pointer-events:\s*auto/);
   });
 
-  it('draws a disabled Merging… button in place for a held or busy-merging row', () => {
+  it('keeps the button reading disabled Merge during the 3s hold, and Merging… only while sending or busy merging', () => {
     const readyKey = pullRowKey(fixturePulls[0]);
     const heldHtml = renderRows(fixturePulls, startMergeHold(EMPTY_MERGE_HOLD, readyKey));
     const heldRow = rowChunk(heldHtml, readyKey);
-    expect(heldRow).toContain('pr-busy');
-    expect(heldRow).toMatch(/<button[^>]*class="th-row-act pr-act-merge"[^>]*disabled=""[^>]*>Merging…<\/button>/);
+    expect(heldRow).toMatch(/<button[^>]*class="th-row-act pr-act-merge"[^>]*disabled=""[^>]*>Merge<\/button>/);
+    expect(heldRow).not.toContain('Merging…');
+
+    const sendingHtml = renderRows(fixturePulls, EMPTY_MERGE_HOLD, new Set([readyKey]));
+    const sendingRow = rowChunk(sendingHtml, readyKey);
+    expect(sendingRow).toContain('pr-busy');
+    expect(sendingRow).toMatch(/<button[^>]*class="th-row-act pr-act-merge"[^>]*disabled=""[^>]*>Merging…<\/button>/);
 
     const busyRow: PrRow = { ...fixturePulls[1], busy: 'merging' };
     const busyHtml = renderRows([busyRow]);

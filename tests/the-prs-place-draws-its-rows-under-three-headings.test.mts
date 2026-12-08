@@ -10,7 +10,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { PullRequestsView } from '../shared/pull-requests.mts';
 import { PullsList } from '../renderer/src/pulls/PullsPlace.tsx';
-import { EMPTY_MERGE_HOLD } from '../renderer/src/pulls/pull-rules.ts';
+import { EMPTY_MERGE_HOLD, statusWords } from '../renderer/src/pulls/pull-rules.ts';
 import { fixturePulls, fixturePullsNow } from '../renderer/src/pulls/fixture-pulls.ts';
 import { fixtureSnapshot } from '../renderer/src/fixtures.ts';
 
@@ -26,6 +26,7 @@ function renderPulls(view: PullRequestsView | null) {
       onOpenLink() {},
       onMerge() {},
       onSendBack() {},
+      onCheckAgain() {},
       held: EMPTY_MERGE_HOLD,
     }),
   );
@@ -67,6 +68,34 @@ describe('PullsList over the fixture rows', () => {
     expect(noThreadRow![0]).toContain('<div class="th-cell-prio th-col-prio pr-thread"></div>');
   });
 
+  it('draws the th-bar band with Check again, and switches to disabled Checking… while asking', () => {
+    expect(html).toContain('<div class="th-bar"><div class="tm-tabs"></div><button type="button" class="th-scope pr-check-again">Check again</button></div>');
+    expect(html).not.toMatch(/class="[^"]*\btm-tab\b/);
+    const askingHtml = renderPulls({ rows: fixturePulls, at: fixturePullsNow, asking: true });
+    expect(askingHtml).toContain('<button type="button" class="th-scope pr-check-again" disabled="">Checking…</button>');
+  });
+
+  it('leaves the Status cell empty for ready and draft rows, and explains blocked rows', () => {
+    const readyRow = html.match(/data-pr="acme\/kestrel#418"[\s\S]*?<div class="th-cell-proj th-col-proj">/);
+    expect(readyRow).not.toBeNull();
+    expect(readyRow![0]).toContain('<div class="th-cell-state"></div>');
+    expect(readyRow![0]).not.toContain('>Ready<');
+
+    const conflictRow = html.match(/data-pr="acme\/onboard#104"[\s\S]*?<div class="th-cell-proj th-col-proj">/);
+    expect(conflictRow).not.toBeNull();
+    expect(conflictRow![0]).toContain('<div class="th-cell-state">Conflicts with develop</div>');
+
+    const failingRow = html.match(/data-pr="acme\/kestrel#412"[\s\S]*?<div class="th-cell-proj th-col-proj">/);
+    expect(failingRow).not.toBeNull();
+    expect(failingRow![0]).toContain('<div class="th-cell-state">unit-tests failing</div>');
+
+    const draftRows = fixturePulls.filter((r) => r.group === 'draft');
+    expect(draftRows.length).toBeGreaterThan(0);
+    for (const draft of draftRows) {
+      expect(statusWords(draft)).toBe('');
+    }
+  });
+
   it('renders plain text (not a button) when a row thread is not in items', () => {
     const archivedHtml = renderToStaticMarkup(
       React.createElement(PullsList, {
@@ -77,6 +106,7 @@ describe('PullsList over the fixture rows', () => {
         onOpenLink() {},
         onMerge() {},
         onSendBack() {},
+        onCheckAgain() {},
         held: EMPTY_MERGE_HOLD,
       }),
     );
@@ -86,21 +116,38 @@ describe('PullsList over the fixture rows', () => {
 });
 
 describe('PullsList states', () => {
-  it('shows the loading state when view is null', () => {
+  it('shows the band and loading message without a column head when view is null', () => {
     const html = renderPulls(null);
-    expect(html).toContain('Pull request');
+    expect(html).toContain('class="th-bar"');
+    expect(html).toContain('Check again');
     expect(html).toContain('Loading pull requests…');
+    expect(html).not.toContain('th-head');
+    expect(html).not.toContain('Pull request');
   });
 
-  it('shows the empty state when there are no open pull requests', () => {
+  it('shows the band and empty message without a column head when there are no open pull requests', () => {
     const html = renderPulls({ rows: [], at: fixturePullsNow, asking: false });
+    expect(html).toContain('class="th-bar"');
     expect(html).toContain('No open pull requests.');
+    expect(html).not.toContain('th-head');
+    expect(html).not.toContain('Pull request');
   });
 
-  it('shows the gh-missing explanation with one Install gh button', () => {
+  it('shows the band and gh-missing explanation without a column head, with one Install gh button', () => {
     const html = renderPulls({ rows: [], at: 1, asking: false, trouble: 'no-gh' });
+    expect(html).toContain('class="th-bar"');
     expect(html).toContain('Mercury reads pull requests through GitHub&#x27;s gh tool, which isn&#x27;t installed.');
     expect(html).toContain('<button type="button" class="th-new">Install gh</button>');
+    expect(html).not.toContain('th-head');
+    expect(html).not.toContain('Pull request');
+  });
+
+  it('shows the band and signed-out explanation without a column head', () => {
+    const html = renderPulls({ rows: [], at: 1, asking: false, trouble: 'signed-out' });
+    expect(html).toContain('class="th-bar"');
+    expect(html).toContain('gh is signed out. Run gh auth login in a terminal, then come back.');
+    expect(html).not.toContain('th-head');
+    expect(html).not.toContain('Pull request');
   });
 
   it('keeps rows visible and draws one quiet offline line above them when offline', () => {

@@ -163,7 +163,7 @@ describe('plain words for each reason', () => {
   });
 
   it('names the single failing check or speaks generally when several fail', () => {
-    expect(whyWords('checks', 'main', ['typecheck'])).toBe('typecheck is failing');
+    expect(whyWords('checks', 'main', ['typecheck'])).toBe('typecheck failing');
     expect(whyWords('checks', 'main', ['typecheck', 'lint'])).toBe('Checks failing');
     expect(whyWords('checks', 'main', [])).toBe('Checks failing');
   });

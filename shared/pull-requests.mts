@@ -197,7 +197,7 @@ export function threadCanFix(why: PrWhy[]): boolean {
 export function whyWords(why: PrWhy, base: string, failing: string[]): string {
   switch (why) {
     case 'conflict': return `Conflicts with ${base}`;
-    case 'checks': return failing.length === 1 && failing[0] ? `${failing[0]} is failing` : 'Checks failing';
+    case 'checks': return failing.length === 1 && failing[0] ? `${failing[0]} failing` : 'Checks failing';
     case 'behind': return `Behind ${base}`;
     case 'review': return 'Waiting on review';
     case 'rules': return 'Blocked by branch rules';

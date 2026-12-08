@@ -75,6 +75,7 @@ const measureHeadJs = (sel) => `(() => {
   const r = el.getBoundingClientRect();
   const cs = getComputedStyle(el);
   return {
+    y: Math.round(r.top * 100) / 100,
     height: Math.round(r.height * 100) / 100,
     fontSize: cs.fontSize,
     fontFamily: cs.fontFamily.split(',')[0].trim(),
@@ -82,6 +83,38 @@ const measureHeadJs = (sel) => `(() => {
     color: cs.color,
   };
 })()`;
+
+const measureRowStateJs = (rowSel, titleSel) => `(() => {
+  const row = document.querySelector(${JSON.stringify(rowSel)});
+  if (!row) return null;
+  const subject = row.querySelector('.subject') || row.querySelector('.th-cell-title');
+  const title = row.querySelector(${JSON.stringify(titleSel)}) || subject;
+  const rcs = getComputedStyle(row);
+  const scs = getComputedStyle(subject);
+  const tcs = getComputedStyle(title);
+  return {
+    background: rcs.backgroundColor,
+    cursor: rcs.cursor,
+    subjectTextDecoration: scs.textDecoration,
+    titleTextDecoration: tcs.textDecoration,
+  };
+})()`;
+
+async function measureRowHover(rowSel, titleSel) {
+  await restPointer();
+  const rest = await evaluate(measureRowStateJs(rowSel, titleSel));
+  const pt = await evaluate(`(() => {
+    const row = document.querySelector(${JSON.stringify(rowSel)});
+    if (!row) return null;
+    const r = row.getBoundingClientRect();
+    return { x: r.left + 200, y: r.top + r.height / 2 };
+  })()`);
+  await mouseMove(pt.x, pt.y);
+  await wait(150);
+  const hover = await evaluate(measureRowStateJs(rowSel, titleSel));
+  await restPointer();
+  return { rest, hover };
+}
 
 const measureBtnJs = (sel) => `(() => {
   const el = document.querySelector(${JSON.stringify(sel)});
@@ -109,6 +142,7 @@ try {
   const inboxRow = await evaluate(measureRowJs('.th-table .row:not(.th-head)', '.th-title-text, .th-cell-title'));
   const inboxSection = await evaluate(measureHeadJs('.th-table .row.th-section'));
   const inboxHead = await evaluate(measureHeadJs('.th-table .row.th-head:not(.th-section)'));
+  const inboxHover = await measureRowHover('.th-table .row:not(.th-head):not(.selected)', '.th-title-text, .subject');
 
   // Check if the fixture Inbox has a hover action button (.th-row-act) on any row
   const inboxActRow = await evaluate(`(() => {
@@ -133,6 +167,7 @@ try {
 
   const demandsRow = await evaluate(measureRowJs('.th-table .row:not(.th-head)', '.dm-name'));
   const demandsHead = await evaluate(measureHeadJs('.th-table .row.th-head'));
+  const demandsHover = await measureRowHover('.th-table .row:not(.th-head)', '.dm-name');
 
   // 3. PRs (Drafts folded)
   await clickSelector('[data-tab="pulls"]');
@@ -142,6 +177,7 @@ try {
   const prsRow = await evaluate(measureRowJs('.th-table .row[data-pr]', '.th-title-text'));
   const prsHead = await evaluate(measureHeadJs('.th-table .row.th-head:not(.th-section)'));
   const prsSection = await evaluate(measureHeadJs('.th-table .row.th-section'));
+  const prsHover = await measureRowHover('.th-table .row[data-pr]', '.th-title-text');
 
   // Measure head cells vs first row cells for column alignment, plus row heights and at-rest button visibility
   const prsColumns = await evaluate(`(() => {
@@ -311,6 +347,8 @@ try {
     measurements: {
       rows: { inbox: inboxRow, demands: demandsRow, prs: prsRow },
       columnHeads: { inbox: inboxHead, demands: demandsHead, prs: prsHead },
+      columnHeadY: { inbox: inboxHead?.y ?? null, demands: demandsHead?.y ?? null, prs: prsHead?.y ?? null },
+      hover: { demands: demandsHover, inbox: inboxHover, prs: prsHover },
       sectionHeads: { inbox: inboxSection, prs: prsSection },
       buttons: { inboxRowAct: inboxBtn, merge: mergeBtn, sendBack: sendBackBtn },
       prsColumns,

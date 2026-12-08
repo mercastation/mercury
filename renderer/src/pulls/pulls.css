@@ -2,6 +2,11 @@
    Row height, typography, headings, and empty layout all come from
    pages.css (.th-table, .th-head, .th-section, .th-grid, .th-empty, .th-new). */
 
+/* Check again button in the .th-bar band, right-aligned beside the empty tab rail. */
+.th-bar > .pr-check-again { margin-left: auto; }
+.th-bar > .pr-check-again:disabled { opacity: .6; cursor: default; }
+.th-bar > .pr-check-again:disabled:hover { color: var(--text-dim); background: none; }
+
 .pr-num { text-decoration: none; }
 .pr-num:hover { color: var(--text-dim); }
 /* PR rows have no face slot and carry a short #N link, so clear the 35px face

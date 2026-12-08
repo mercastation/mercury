@@ -2214,6 +2214,7 @@ export default function App() {
   // MERCURY: PRs place state, loader, and push subscription (shared/pull-requests.mts).
   const [pulls, setPulls] = useState<PullRequestsView | null>(null);
   const loadPulls = useCallback(() => { api.pullRequests().then(setPulls).catch(() => {}); }, []);
+  const refreshPulls = useCallback(() => { api.pullRequests({ refresh: true }).then(setPulls).catch(() => {}); }, []);
   useEffect(() => api.onPullRequestsChanged(setPulls), []);
   const demandPlace = useMemo(() => {
     const at = new Map<string, ThreadPlace>();
@@ -3836,8 +3837,9 @@ export default function App() {
     toastTimer.current = setTimeout(() => setToast(null), holdMs ?? (goes ? TOAST_GOES_MS : 2500));
   }, []);
   showToastRef.current = showToast;
-  // MERCURY: PRs merge hold (3s local timer, cancelled by Z/Undo before calling GitHub) and send-back action.
+  // MERCURY: PRs merge hold (3s local timer, cancelled by Z/Undo before calling GitHub), in-flight merge set, and send-back action.
   const [mergeHeld, setMergeHeld] = useState<MergeHold>(EMPTY_MERGE_HOLD);
+  const [mergeSending, setMergeSending] = useState<ReadonlySet<string>>(() => new Set());
   const mergeHoldTimers = useRef<Map<string, { timer: ReturnType<typeof setTimeout>; number: number }>>(new Map());
   useEffect(() => () => {
     for (const entry of mergeHoldTimers.current.values()) clearTimeout(entry.timer);
@@ -3857,14 +3859,28 @@ export default function App() {
   }, [showToast]);
   const mergePull = useCallback((row: PrRow) => {
     const key = pullRowKey(row);
-    if (mergeHoldTimers.current.has(key)) return;
+    if (mergeHoldTimers.current.has(key) || mergeSending.has(key)) return;
     setMergeHeld((was) => startMergeHold(was, key));
     showToast(`Merging #${row.number} in 3 seconds${SAYS_UNDO}`, undefined, MERGE_HOLD_MS);
+    const clearSending = () => {
+      setMergeSending((was) => {
+        if (!was.has(key)) return was;
+        const next = new Set(was);
+        next.delete(key);
+        return next;
+      });
+    };
     const timer = setTimeout(() => {
       mergeHoldTimers.current.delete(key);
+      setMergeHeld((was) => cancelMergeHold(was, key));
+      setMergeSending((was) => {
+        const next = new Set(was);
+        next.add(key);
+        return next;
+      });
       void api.mergePullRequest({ repo: row.repo, number: row.number, headOid: row.headOid }).then(
         (res) => {
-          setMergeHeld((was) => cancelMergeHold(was, key));
+          clearSending();
           if (res.ok) {
             const goes = row.thread ? { product: row.thread.product, id: row.thread.id } : undefined;
             showToast(res.said || `Merged #${row.number}`, goes);
@@ -3875,14 +3891,14 @@ export default function App() {
           }
         },
         (err: unknown) => {
-          setMergeHeld((was) => cancelMergeHold(was, key));
+          clearSending();
           showToast(err instanceof Error && err.message ? err.message : 'GitHub refused the merge.');
           api.pullRequests({ refresh: true }).then(setPulls).catch(() => {});
         },
       );
     }, MERGE_HOLD_MS);
     mergeHoldTimers.current.set(key, { timer, number: row.number });
-  }, [loadPulls, showToast]);
+  }, [loadPulls, mergeSending, showToast]);
   const sendPullBack = useCallback((row: PrRow) => {
     void api.sendPullRequestBack({ repo: row.repo, number: row.number }).then(
       (res) => {
@@ -8407,7 +8423,8 @@ export default function App() {
               {pullsShown ? (
                 <PullsList view={pulls} now={now} items={items} onOpenThread={openItem}
                   onOpenLink={(url) => { window.open(url, '_blank', 'noreferrer'); }}
-                  onMerge={mergePull} onSendBack={sendPullBack} held={mergeHeld} />
+                  onMerge={mergePull} onSendBack={sendPullBack} onCheckAgain={refreshPulls}
+                  held={mergeHeld} sending={mergeSending} />
               ) : demandsShown ? (demandOpen ? (
                 <DemandPage row={demandOpen}
                   onOpenThread={(item) => { setFocused(item); markSeen(item); }}

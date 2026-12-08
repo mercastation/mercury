@@ -24,10 +24,9 @@ export function sectionsOf(rows: readonly PrRow[]): PrSection[] {
   return sections;
 }
 
-/** Plain status text for a PR row's Status cell. */
+/** Plain status text for a PR row's Status cell: empty under Ready to merge and Drafts, reason under Blocked. */
 export function statusWords(row: PrRow): string {
-  if (row.group === 'ready') return 'Ready';
-  if (row.group === 'draft') return 'Draft';
+  if (row.group !== 'blocked') return '';
   const primary = row.why[0];
   return primary ? whyWords(primary, row.base, row.failing) : 'Blocked';
 }

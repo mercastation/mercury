@@ -64,14 +64,14 @@ describe('sectionsOf', () => {
 });
 
 describe('statusWords', () => {
-  it('names ready and draft rows plainly', () => {
-    expect(statusWords(makeRow({ group: 'ready' }))).toBe('Ready');
-    expect(statusWords(makeRow({ group: 'draft', canMerge: false }))).toBe('Draft');
+  it('leaves the Status cell empty for ready and draft rows', () => {
+    expect(statusWords(makeRow({ group: 'ready' }))).toBe('');
+    expect(statusWords(makeRow({ group: 'draft', canMerge: false }))).toBe('');
   });
 
   it('delegates blocked rows to shared whyWords for the primary reason', () => {
     expect(statusWords(makeRow({ group: 'blocked', why: ['conflict', 'checks'], base: 'develop', canMerge: false }))).toBe('Conflicts with develop');
-    expect(statusWords(makeRow({ group: 'blocked', why: ['checks'], failing: ['typecheck'], canMerge: false }))).toBe('typecheck is failing');
+    expect(statusWords(makeRow({ group: 'blocked', why: ['checks'], failing: ['typecheck'], canMerge: false }))).toBe('typecheck failing');
     expect(statusWords(makeRow({ group: 'blocked', why: ['checks'], failing: ['lint', 'unit'], canMerge: false }))).toBe('Checks failing');
     expect(statusWords(makeRow({ group: 'blocked', why: ['behind'], base: 'main', canMerge: false }))).toBe('Behind main');
     expect(statusWords(makeRow({ group: 'blocked', why: ['review'], canMerge: false }))).toBe('Waiting on review');
