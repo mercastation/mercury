@@ -87,6 +87,7 @@ describe('App.tsx merge hold wiring', () => {
     const callIdx = block.indexOf('api.mergePullRequest(');
     expect(timerIdx).toBeGreaterThan(-1);
     expect(callIdx).toBeGreaterThan(timerIdx);
+    expect(block).toContain('api.mergePullRequest({ repo: row.repo, number: row.number, headOid: row.headOid })');
     expect(block).toContain('}, MERGE_HOLD_MS);');
   });
 

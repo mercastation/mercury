@@ -143,6 +143,42 @@ try {
   const prsHead = await evaluate(measureHeadJs('.th-table .row.th-head:not(.th-section)'));
   const prsSection = await evaluate(measureHeadJs('.th-table .row.th-section'));
 
+  // Measure head cells vs first row cells for column alignment, plus row heights and at-rest button visibility
+  const prsColumns = await evaluate(`(() => {
+    const headCells = [...document.querySelectorAll('.th-table.pr-table .row.th-head:not(.th-section) .th-grid > div')];
+    const rowCells = [...document.querySelectorAll('.th-table.pr-table .row[data-pr="acme/kestrel#418"] .th-grid > div')];
+    const rectOf = (el) => {
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.left * 100) / 100, width: Math.round(r.width * 100) / 100, text: (el.textContent || '').trim() };
+    };
+    const rowHeights = [...document.querySelectorAll('.th-table.pr-table .row[data-pr]')].map((row) => ({
+      pr: row.getAttribute('data-pr'),
+      height: Math.round(row.getBoundingClientRect().height * 100) / 100,
+    }));
+    const atRestButtons = [...document.querySelectorAll('.th-table.pr-table .row[data-pr]')].map((row) => {
+      const btn = row.querySelector('.th-row-act');
+      const when = row.querySelector('.th-when');
+      return {
+        pr: row.getAttribute('data-pr'),
+        button: btn ? { text: btn.textContent.trim(), opacity: getComputedStyle(btn).opacity, height: Math.round(btn.getBoundingClientRect().height * 100) / 100 } : null,
+        whenVisibility: when ? getComputedStyle(when).visibility : null,
+      };
+    });
+    const threads = [...document.querySelectorAll('.th-table.pr-table .pr-thread-btn, .th-table.pr-table .pr-thread-text')].map((el) => ({
+      text: el.textContent.trim(),
+      clientWidth: Math.round(el.clientWidth * 100) / 100,
+      scrollWidth: Math.round(el.scrollWidth * 100) / 100,
+      truncated: el.scrollWidth > el.clientWidth,
+    }));
+    return {
+      head: headCells.map(rectOf),
+      row: rowCells.map(rectOf),
+      rowHeights,
+      atRestButtons,
+      threads,
+    };
+  })()`);
+
   // 4. PRs with Drafts open
   const draftsFoldPt = await evaluate(`(() => {
     const btn = [...document.querySelectorAll('.th-fold')].find((b) => b.textContent.includes('Drafts'));
@@ -277,6 +313,7 @@ try {
       columnHeads: { inbox: inboxHead, demands: demandsHead, prs: prsHead },
       sectionHeads: { inbox: inboxSection, prs: prsSection },
       buttons: { inboxRowAct: inboxBtn, merge: mergeBtn, sendBack: sendBackBtn },
+      prsColumns,
     },
     interactions: {
       hashClickStaysOnPrs: afterHashClick,

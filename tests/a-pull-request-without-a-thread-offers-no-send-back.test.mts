@@ -7,7 +7,10 @@
 // - blocked waiting on review -> NO button
 // - blocked without a thread -> NO Send back button
 // - held or busy-merging row -> disabled button reading "Merging…"
+// - busy sent-back row -> disabled button reading "Sent back"
+// - buttons sit at rest in their own trailing .pr-cell-act column after Opened
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { PrRow } from '../shared/pull-requests.mts';
@@ -88,6 +91,19 @@ describe('row action buttons in PullsList', () => {
     expect(conflictHtml).not.toContain('Send back');
   });
 
+  it('keeps the button in its own trailing column visible at rest without hiding Opened', () => {
+    const readyRow = rowChunk(html, 'acme/kestrel#418');
+    expect(readyRow).toContain('<div class="th-cell-when num"><span class="th-when">');
+    expect(readyRow).not.toContain('has-act');
+    expect(readyRow).toContain('<div class="pr-cell-act"><button type="button" class="th-row-act pr-act-merge">Merge</button></div>');
+
+    const reviewRow = rowChunk(html, 'acme/thicket#73');
+    expect(reviewRow).toContain('<div class="pr-cell-act"></div>');
+
+    const pullsCss = readFileSync(new URL('../renderer/src/pulls/pulls.css', import.meta.url), 'utf8');
+    expect(pullsCss).toMatch(/\.pr-cell-act\s+\.th-row-act\s*\{[^}]*opacity:\s*1[^}]*pointer-events:\s*auto/);
+  });
+
   it('draws a disabled Merging… button in place for a held or busy-merging row', () => {
     const readyKey = pullRowKey(fixturePulls[0]);
     const heldHtml = renderRows(fixturePulls, startMergeHold(EMPTY_MERGE_HOLD, readyKey));
@@ -99,5 +115,14 @@ describe('row action buttons in PullsList', () => {
     const busyHtml = renderRows([busyRow]);
     expect(busyHtml).toContain('pr-busy');
     expect(busyHtml).toMatch(/disabled=""[^>]*>Merging…<\/button>/);
+  });
+
+  it('draws a disabled Sent back button for a busy sent-back row', () => {
+    const sentBackRow: PrRow = { ...fixturePulls[2], busy: 'sent-back', canSendBack: false };
+    const sentBackHtml = renderRows([sentBackRow]);
+    const chunk = rowChunk(sentBackHtml, pullRowKey(sentBackRow));
+    expect(chunk).toContain('pr-busy');
+    expect(chunk).toMatch(/<button[^>]*class="th-row-act"[^>]*disabled=""[^>]*>Sent back<\/button>/);
+    expect(chunk).not.toContain('>Send back<');
   });
 });

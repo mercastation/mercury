@@ -38,7 +38,7 @@ function PullSectionHead({ label, count, folded, onFold }: { label: string; coun
         <svg className="th-fold-mark" width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
         {label}{count > 0 && <b>{count}</b>}
       </button></div>
-      <div className="th-col-state" /><div className="th-col-proj" /><div className="th-col-prio" /><div className="num" />
+      <div className="th-col-state" /><div className="th-col-proj" /><div className="th-col-prio" /><div className="num" /><div className="pr-col-act" />
     </div>
   </div>;
 }
@@ -58,8 +58,8 @@ function PullLine({ row, now, linked, merging, onOpenThread, onOpenLink, onMerge
     else onOpenLink(row.url);
   };
   const openedAt = Date.parse(row.createdAt);
+  const sentBack = !merging && row.busy === 'sent-back';
   const action = actionOf(row);
-  const hasAction = merging || action !== null;
   const button = merging
     ? <button
       type="button"
@@ -69,25 +69,34 @@ function PullLine({ row, now, linked, merging, onOpenThread, onOpenLink, onMerge
     >
       Merging…
     </button>
-    : action === 'merge'
+    : sentBack
       ? <button
         type="button"
-        className="th-row-act pr-act-merge"
-        onClick={(e) => { e.stopPropagation(); onMerge(row); }}
+        className="th-row-act"
+        disabled
+        onClick={(e) => { e.stopPropagation(); }}
       >
-        Merge
+        Sent back
       </button>
-      : action === 'send-back'
+      : action === 'merge'
         ? <button
           type="button"
-          className="th-row-act"
-          title="Send back to its thread"
-          aria-label="Send back to its thread"
-          onClick={(e) => { e.stopPropagation(); onSendBack(row); }}
+          className="th-row-act pr-act-merge"
+          onClick={(e) => { e.stopPropagation(); onMerge(row); }}
         >
-          Send back
+          Merge
         </button>
-        : null;
+        : action === 'send-back'
+          ? <button
+            type="button"
+            className="th-row-act"
+            title="Send back to its thread"
+            aria-label="Send back to its thread"
+            onClick={(e) => { e.stopPropagation(); onSendBack(row); }}
+          >
+            Send back
+          </button>
+          : null;
   return <div
     className="row"
     role="button"
@@ -129,8 +138,10 @@ function PullLine({ row, now, linked, merging, onOpenThread, onOpenLink, onMerge
           )
         ) : null}
       </div>
-      <div className={`th-cell-when num${hasAction ? ' has-act' : ''}${merging ? ' pr-busy' : ''}`}>
+      <div className="th-cell-when num">
         <span className="th-when">{Number.isFinite(openedAt) ? updatedWords(openedAt, now) : ''}</span>
+      </div>
+      <div className={`pr-cell-act${merging || sentBack ? ' pr-busy' : ''}`}>
         {button}
       </div>
     </div>
@@ -161,6 +172,7 @@ export function PullsList({ view, now, items, onOpenThread, onOpenLink, onMerge,
       <div className="th-col-proj">Repository</div>
       <div className="th-col-prio">Thread</div>
       <div className="num">Opened</div>
+      <div className="pr-col-act" />
     </div>
   </div>;
 

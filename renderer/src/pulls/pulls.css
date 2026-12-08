@@ -1,11 +1,29 @@
 /* Minimal additions for the PRs place over threads/pages.css.
-   Row height, grid tracks, typography, headings, and empty layout all come from
+   Row height, typography, headings, and empty layout all come from
    pages.css (.th-table, .th-head, .th-section, .th-grid, .th-empty, .th-new). */
 
 .pr-num { text-decoration: none; }
 .pr-num:hover { color: var(--text-dim); }
-/* PR rows have no face slot, so clear the 35px desktop face gutter from pages.css. */
-.th-table.pr-table .row:not(.th-head) .th-cell-title { padding-left: 0; }
+/* PR rows have no face slot and carry a short #N link, so clear the 35px face
+   gutter and 32px right inset from pages.css and keep #N whole while long titles ellipsis. */
+.th-table.pr-table .row:not(.th-head) .th-cell-title { padding-left: 0; padding-right: 0; }
+.th-table.pr-table .th-cell-title.with-aside > .th-aside-box { flex: none; max-width: none; overflow: visible; }
+.th-table.pr-table .th-cell-title.with-aside > .th-aside-box > .th-aside { max-width: none; }
+
+/* PRs table column tracks (head, section heads, and rows share .th-grid):
+   title fills remaining room; Status, Repository, Thread, Opened, Action. */
+.th-table.pr-table .th-grid {
+  --th-state: 210px;
+  --th-proj: 170px;
+  --th-prio: 280px;
+  grid-template-columns: minmax(0, 1fr) var(--th-state,) var(--th-proj,) var(--th-person,) var(--th-prio,) 96px 104px;
+}
+@container th (max-width: 915px) {
+  .th-table.pr-table .th-grid { --th-prio: initial; }
+}
+@container th (max-width: 785px) {
+  .th-table.pr-table .th-grid { --th-proj: initial; --th-state: 160px; }
+}
 
 .pr-thread { text-transform: none; letter-spacing: normal; min-width: 0; font-family: inherit; font-size: 13px; }
 .pr-thread-btn { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
@@ -15,8 +33,12 @@
 .th-empty.pr-empty { flex-direction: column; gap: 14px; }
 .pr-offline { padding: 8px var(--row-r, 24px) 4px var(--text-x, 32px); font-size: 12.5px; line-height: 18px; color: var(--text-faint); }
 
-.th-row-act.pr-act-merge { color: var(--text); border-color: var(--line-strong); background: var(--wash); }
-.th-row-act.pr-act-merge:hover { background: var(--wash-strong); }
-.th-row-act:disabled { opacity: .6; cursor: default; }
-.pr-busy .th-row-act { opacity: 1; pointer-events: auto; }
-.pr-busy .th-when { visibility: hidden; }
+/* Trailing action column: always visible at rest, right-aligned, centred inside
+   the 20px grid line so the 26px button keeps the 54px desktop row height. */
+.th-table.pr-table .pr-cell-act { display: flex; align-items: center; justify-content: flex-end; height: 20px; }
+.th-table.pr-table .pr-cell-act .th-row-act { position: static; top: auto; right: auto; transform: none; opacity: 1; pointer-events: auto; }
+.th-table.pr-table .pr-cell-act .th-row-act.pr-act-merge { color: var(--text); border-color: var(--line-strong); background: var(--wash); }
+.th-table.pr-table .pr-cell-act .th-row-act.pr-act-merge:hover { background: var(--wash-strong); }
+.th-table.pr-table .pr-cell-act .th-row-act:disabled { opacity: .6; cursor: default; }
+.th-table.pr-table .pr-cell-act .th-row-act:disabled:hover { color: var(--text-dim); border-color: var(--line); background: none; }
+.th-table.pr-table .pr-cell-act .th-row-act.pr-act-merge:disabled:hover { color: var(--text); border-color: var(--line-strong); background: var(--wash); }
