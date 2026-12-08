@@ -50,7 +50,7 @@ export function troubleWords(trouble: PullRequestsView['trouble']): TroubleMessa
   switch (trouble) {
     case 'no-gh':
       return {
-        words: "Mercury reads pull requests through GitHub's gh tool, which isn't installed.",
+        words: "Pull requests are read through GitHub's gh tool, which isn't installed.",
         action: { label: 'Install gh', link: 'https://cli.github.com' },
       };
     case 'signed-out':

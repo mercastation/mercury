@@ -122,7 +122,7 @@ describe('PullsList states', () => {
     expect(html).toContain('Check again');
     expect(html).toContain('Loading pull requests…');
     expect(html).not.toContain('th-head');
-    expect(html).not.toContain('Pull request');
+    expect(html).not.toContain('<div>Pull request</div>');
   });
 
   it('shows the band and empty message without a column head when there are no open pull requests', () => {
@@ -130,16 +130,16 @@ describe('PullsList states', () => {
     expect(html).toContain('class="th-bar"');
     expect(html).toContain('No open pull requests.');
     expect(html).not.toContain('th-head');
-    expect(html).not.toContain('Pull request');
+    expect(html).not.toContain('<div>Pull request</div>');
   });
 
   it('shows the band and gh-missing explanation without a column head, with one Install gh button', () => {
     const html = renderPulls({ rows: [], at: 1, asking: false, trouble: 'no-gh' });
     expect(html).toContain('class="th-bar"');
-    expect(html).toContain('Mercury reads pull requests through GitHub&#x27;s gh tool, which isn&#x27;t installed.');
+    expect(html).toContain('Pull requests are read through GitHub&#x27;s gh tool, which isn&#x27;t installed.');
     expect(html).toContain('<button type="button" class="th-new">Install gh</button>');
     expect(html).not.toContain('th-head');
-    expect(html).not.toContain('Pull request');
+    expect(html).not.toContain('<div>Pull request</div>');
   });
 
   it('shows the band and signed-out explanation without a column head', () => {
@@ -147,7 +147,7 @@ describe('PullsList states', () => {
     expect(html).toContain('class="th-bar"');
     expect(html).toContain('gh is signed out. Run gh auth login in a terminal, then come back.');
     expect(html).not.toContain('th-head');
-    expect(html).not.toContain('Pull request');
+    expect(html).not.toContain('<div>Pull request</div>');
   });
 
   it('keeps rows visible and draws one quiet offline line above them when offline', () => {

@@ -3828,13 +3828,12 @@ export default function App() {
   const toastShown = useRef(0);
   // What O opens once the toast has gone (opensTheLastToast).
   const lastToast = useRef<LastToast | null>(null);
-  // MERCURY: optional holdMs keeps a held-action toast visible through its full hold window.
-  const showToast = useCallback((text: string, goes?: ToastGoes, holdMs?: number) => {
+  const showToast = useCallback((text: string, goes?: ToastGoes) => {
     toastShown.current += 1;
     setToast({ text, goes });
     if (goes && !goes.warns) lastToast.current = { goes, at: Date.now() };
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), holdMs ?? (goes ? TOAST_GOES_MS : 2500));
+    toastTimer.current = setTimeout(() => setToast(null), goes ? TOAST_GOES_MS : 2500);
   }, []);
   showToastRef.current = showToast;
   // MERCURY: PRs merge hold (3s local timer, cancelled by Z/Undo before calling GitHub), in-flight merge set, and send-back action.
@@ -3861,7 +3860,11 @@ export default function App() {
     const key = pullRowKey(row);
     if (mergeHoldTimers.current.has(key) || mergeSending.has(key)) return;
     setMergeHeld((was) => startMergeHold(was, key));
-    showToast(`Merging #${row.number} in 3 seconds${SAYS_UNDO}`, undefined, MERGE_HOLD_MS);
+    showToast(`Merging #${row.number} in 3 seconds${SAYS_UNDO}`);
+    // Hold the toast through the full 3s merge window instead of the 2.5s default;
+    // the hold timer below dismisses it only if no newer toast has replaced it.
+    const heldToast = toastShown.current;
+    if (toastTimer.current) { clearTimeout(toastTimer.current); toastTimer.current = null; }
     const clearSending = () => {
       setMergeSending((was) => {
         if (!was.has(key)) return was;
@@ -3873,6 +3876,7 @@ export default function App() {
     const timer = setTimeout(() => {
       mergeHoldTimers.current.delete(key);
       setMergeHeld((was) => cancelMergeHold(was, key));
+      if (toastShown.current === heldToast) setToast(null);
       setMergeSending((was) => {
         const next = new Set(was);
         next.add(key);
@@ -5993,8 +5997,6 @@ export default function App() {
   }, [refresh, showToast]);
 
   const undo = useCallback(async () => {
-    // MERCURY: cancel a held PR merge before its 3s timer calls GitHub.
-    if (cancelMerge()) return 'done' as const;
     // Inside the grace window: a perfect undo, nothing was ever written.
     const pending = pendingRef.current;
     if (pending) {
@@ -6112,7 +6114,7 @@ export default function App() {
     if (shown.open) { setFocused(shown.open); markSeen(shown.open); }
     else if (shown.compose) { setFocused(null); setModal('compose'); }
     return 'done' as const;
-  }, [undoPlaces, focused, refresh, showToast, markSeen, leaveUndoMarks, letRowGo, selectable, cancelMerge]);
+  }, [undoPlaces, focused, refresh, showToast, markSeen, leaveUndoMarks, letRowGo, selectable]);
 
   // INTO THE ROW THE TOAST IS ABOUT, from a click on it or from O
   // (w-f0bfe32859). One path, so the key can never open something the click
@@ -6276,6 +6278,8 @@ export default function App() {
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key === '\\' && !onPhone()) { e.preventDefault(); keepOpenPressed(); return; }
+      // MERCURY: Z cancels a held PR merge before its 3s timer calls GitHub, leaving undo() untouched.
+      if ((e.key === 'z' || e.key === 'Z') && !modal && !inInput && !roomsUi.dialogOpen && target?.tagName !== 'SELECT' && !e.metaKey && !e.ctrlKey && !e.altKey && cancelMerge()) { e.preventDefault(); return; }
       const toastsO = oIsTheToasts(e.key, toast, sentAt.current, Date.now(), lastToast.current);
       // A ROOM OWNS THE KEYBOARD WHILE IT IS OPEN, as Settings does: the list
       // behind it is not on the screen. Escape goes back to the threads and
@@ -6786,7 +6790,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [modal, newProject, focused, focusedRepeat, inFullScreen, current, pointed, list, view, markDone, openSnooze, pickOption, offerNow, undo, markSeen, optionSel, snoozed, unsnooze, items, selectable, batchDone, selected, showToast, snap, multiSel, refresh, settingsOpen, search, openSearch, closeSearch, openDoc, artifactMode, artifactReturnBeside, teamShown, openCard, inboxDisplay, setInboxDisplay, stateTabOrder, roomShown, roomsUi, teammatesShown, teammatesUi, filesShown, boardCols, stops, pageStops, keyLead, keyCard, walkPlace, goToStop, openTeammateCard, closeAskOn, closeAskWhy, waitingFiled, answerCloseAsk, keepThreadOpen, toast, openToastRow, urgentShownRow, openUrgentReady, clearSlot, teamMode, evPick, evView, onBoard, pickMember, goNeedsYou, keyTab, team, bringIn, revealAgent]);
+  }, [modal, newProject, focused, focusedRepeat, inFullScreen, current, pointed, list, view, markDone, openSnooze, pickOption, offerNow, undo, cancelMerge, markSeen, optionSel, snoozed, unsnooze, items, selectable, batchDone, selected, showToast, snap, multiSel, refresh, settingsOpen, search, openSearch, closeSearch, openDoc, artifactMode, artifactReturnBeside, teamShown, openCard, inboxDisplay, setInboxDisplay, stateTabOrder, roomShown, roomsUi, teammatesShown, teammatesUi, filesShown, boardCols, stops, pageStops, keyLead, keyCard, walkPlace, goToStop, openTeammateCard, closeAskOn, closeAskWhy, waitingFiled, answerCloseAsk, keepThreadOpen, toast, openToastRow, urgentShownRow, openUrgentReady, clearSlot, teamMode, evPick, evView, onBoard, pickMember, goNeedsYou, keyTab, team, bringIn, revealAgent]);
 
   // WHO HOLDS THE KEYBOARD WHILE SEARCHING. The field is in the top bar and
   // stays mounted while a result is open, so without this the J and K that walk
@@ -9815,7 +9819,8 @@ export default function App() {
                 {opens && <span className="toast-key"><kbd>O</kbd><span className="toast-key-word">Open</span></span>}
                 {undoes && (
                   <span className="toast-key toast-undo" role="button" tabIndex={-1}
-                    onClick={(e) => { e.stopPropagation(); setToast(null); void undo(); }}>
+                    /* MERCURY: cancel a held PR merge before falling through to undo(). */
+                    onClick={(e) => { e.stopPropagation(); setToast(null); if (!cancelMerge()) void undo(); }}>
                     <kbd>Z</kbd><span className="toast-key-word">Undo</span>
                   </span>
                 )}

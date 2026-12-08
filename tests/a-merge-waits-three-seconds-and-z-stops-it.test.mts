@@ -83,18 +83,25 @@ describe('App.tsx merge hold wiring', () => {
 
     expect(block).toContain('startMergeHold');
     expect(block).toContain('SAYS_UNDO');
+    expect(block).toContain('if (toastTimer.current) { clearTimeout(toastTimer.current); toastTimer.current = null; }');
     const timerIdx = block.indexOf('setTimeout(() => {');
     const callIdx = block.indexOf('api.mergePullRequest(');
     expect(timerIdx).toBeGreaterThan(-1);
     expect(callIdx).toBeGreaterThan(timerIdx);
+    expect(block).toContain('if (toastShown.current === heldToast) setToast(null);');
     expect(block).toContain('api.mergePullRequest({ repo: row.repo, number: row.number, headOid: row.headOid })');
     expect(block).toContain('}, MERGE_HOLD_MS);');
   });
 
-  it('cancels a held merge at the top of undo() so Z and the toast Undo both stop it', () => {
-    const undoStart = appSource.indexOf('const undo = useCallback(async () => {');
-    const pendingIdx = appSource.indexOf('const pending = pendingRef.current;', undoStart);
-    const topOfUndo = appSource.slice(undoStart, pendingIdx);
-    expect(topOfUndo).toContain('if (cancelMerge()) return');
+  it('cancels a held merge on Z and on the toast Undo button before undo() runs', () => {
+    const onKeyStart = appSource.indexOf('    const onKey = (e: KeyboardEvent) => {');
+    const roomIdx = appSource.indexOf('if (roomShown &&', onKeyStart);
+    const keyGuard = appSource.slice(onKeyStart, roomIdx);
+    expect(keyGuard).toMatch(/\(e\.key === 'z' \|\| e\.key === 'Z'\).*!modal && !inInput.*cancelMerge\(\)\) \{ e\.preventDefault\(\); return; \}/);
+
+    const toastUndoIdx = appSource.indexOf('toast-key toast-undo');
+    expect(toastUndoIdx).toBeGreaterThan(-1);
+    const toastUndoSlice = appSource.slice(toastUndoIdx, toastUndoIdx + 300);
+    expect(toastUndoSlice).toContain('if (!cancelMerge()) void undo();');
   });
 });

@@ -93,7 +93,7 @@ describe('actionOf', () => {
 describe('troubleWords', () => {
   it('returns the exact explanation and action for each gh trouble state', () => {
     expect(troubleWords('no-gh')).toEqual({
-      words: "Mercury reads pull requests through GitHub's gh tool, which isn't installed.",
+      words: "Pull requests are read through GitHub's gh tool, which isn't installed.",
       action: { label: 'Install gh', link: 'https://cli.github.com' },
     });
     expect(troubleWords('signed-out')).toEqual({
