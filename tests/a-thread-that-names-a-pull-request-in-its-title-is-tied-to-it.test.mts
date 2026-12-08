@@ -186,4 +186,81 @@ describe('tying pull requests mentioned in thread titles or bodies', () => {
       [31, 'w-new', 'mention'],
     ]);
   });
+
+  it('prefers an open thread over a newer done thread for a mention, and reads a merged mention-only PR only once', async () => {
+    const items: PrItem[] = [
+      {
+        product: 'shop',
+        id: 'w-open-older',
+        title: 'Still working on https://github.com/acme/shop/pull/60',
+        status: 'open',
+        createdAt: T0 - 30 * MIN,
+      },
+      {
+        product: 'shop',
+        id: 'w-done-newer',
+        title: 'Closed note about https://github.com/acme/shop/pull/60',
+        status: 'done',
+        createdAt: T0 - MIN,
+      },
+      {
+        product: 'shop',
+        id: 'w-old-merged',
+        title: 'Historical reference https://github.com/acme/shop/pull/61',
+        status: 'open',
+        createdAt: T0 - MIN,
+      },
+    ];
+
+    const store: PrStore = {
+      listProducts: () => [{ slug: 'shop', repoPath: null }],
+      listItems: () => items,
+      productDir: () => productDir,
+    };
+
+    const viewCalls: string[] = [];
+    const gh: RunGh = async (args) => {
+      if (args[0] === 'auth' && args[1] === 'status') {
+        return { code: 0, out: JSON.stringify({ hosts: { 'github.com': [{ state: 'success', active: true, login: 'octo' }] } }) };
+      }
+      if (args[0] === 'auth' && args[1] === 'token') return { code: 0, out: 'tok-octo\n' };
+      if (args[0] === 'search') return { code: 0, out: '[]' };
+      if (args[0] === 'pr' && args[1] === 'view') {
+        viewCalls.push(args[2]);
+        const num = Number(args[2]);
+        return {
+          code: 0,
+          out: JSON.stringify({
+            number: num,
+            url: `https://github.com/acme/shop/pull/${num}`,
+            title: num === 60 ? 'Open PR' : 'Already merged PR',
+            state: num === 60 ? 'OPEN' : 'MERGED',
+            isDraft: false,
+            mergeable: 'MERGEABLE',
+            mergeStateStatus: 'CLEAN',
+            statusCheckRollup: [],
+            reviewDecision: 'APPROVED',
+            baseRefName: 'main',
+            headRefName: `feat/${num}`,
+            headRefOid: `oid-${num}`,
+            createdAt: '2026-12-01T10:00:00Z',
+            updatedAt: '2026-12-01T10:05:00Z',
+            ...(num === 61 ? { mergedAt: '2026-11-30T10:00:00Z' } : {}),
+          }),
+        };
+      }
+      return { code: 1, out: '' };
+    };
+    const git: RunGit = async () => ({ code: 128, out: '' });
+
+    const watcher = new PullRequests({ store, userDir, repoFolderOf: () => null, gh, git, now: () => T0 });
+    const first = await watcher.refresh();
+    expect(first.rows).toHaveLength(1);
+    expect(first.rows[0].thread?.id).toBe('w-open-older');
+    expect(viewCalls.filter((n) => n === '61')).toHaveLength(1);
+
+    // Second forced refresh skips the already-merged mention-only PR #61.
+    await watcher.refresh({ force: true });
+    expect(viewCalls.filter((n) => n === '61')).toHaveLength(1);
+  });
 });

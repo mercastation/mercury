@@ -7,9 +7,12 @@ import {
   TRUST,
   allPrUrls,
   foldLinks,
+  mergeMethodFor,
   prKey,
   sortOf,
   threadCanFix,
+  whyWords,
+  type PrActionResult,
   type PrGroup,
   type PrLink,
   type PrLive,
@@ -18,11 +21,14 @@ import {
 } from '../shared/pull-requests.mts';
 import { appendPrLink, readPrLinks } from './pull-requests-disk.mts';
 import {
+  branchOf,
   foldersOf,
   ghLogins,
   ghToken,
   looksOffline,
   mergeFacts,
+  mergePr,
+  prOfBranch,
   repoOfRemote,
   runGhAs,
   runGit,
@@ -56,15 +62,19 @@ export interface PrItem {
   label?: string;
   body?: string;
   status?: string;
+  labels?: readonly string[];
   createdAt?: number;
   baseBranch?: string | null;
 }
 
-/** The narrow slice of main/store.mts Store that PullRequests reads. */
+/** The narrow slice of main/store.mts Store that PullRequests reads and updates. */
 export interface PrStore {
   listProducts(): ReadonlyArray<PrProduct>;
   listItems(now?: number): ReadonlyArray<PrItem>;
   productDir(slug: string): string;
+  readItem?(slug: string, id: string, now?: number): PrItem | null;
+  shipped?(slug: string, id: string, result: { sha: string | null; labels: string[] }): unknown;
+  answerItem?(slug: string, id: string, input: { answer?: string | null; status?: string | null; typed?: string }): unknown;
 }
 
 export interface PullRequestsOptions {
@@ -77,6 +87,8 @@ export interface PullRequestsOptions {
   wait?: (ms: number) => Promise<void>;
   log?: Pick<Console, 'warn'>;
   changed?: (view: PullRequestsView) => void;
+  /** Pokes the supervisor after sendBack posts a reply so the next turn starts promptly. */
+  wake?: () => void;
 }
 
 interface AccountsState {
@@ -116,6 +128,33 @@ function parseDateMs(iso: string): number {
   return Number.isFinite(t) ? t : 0;
 }
 
+/** Open threads always beat done threads for a mention tie; within each, newest wins. */
+function betterMention(candidate: PrItem, held: PrItem): boolean {
+  const candOpen = candidate.status !== 'done';
+  const heldOpen = held.status !== 'done';
+  if (candOpen !== heldOpen) return candOpen;
+  return (candidate.createdAt ?? 0) > (held.createdAt ?? 0);
+}
+
+/** Composes the reply posted on a thread when sending a blocked PR back to be fixed. */
+export function sendBackWords(row: PrRow, head: string): string {
+  const reasons: string[] = [];
+  for (const w of row.why) {
+    if (w === 'conflict') {
+      reasons.push(`it conflicts with ${row.base}`);
+    } else if (w === 'checks') {
+      reasons.push(row.failing.length > 0 ? `these checks are failing: ${row.failing.join(', ')}` : 'its checks are failing');
+    } else if (w === 'behind') {
+      reasons.push(`its branch is behind ${row.base}`);
+    }
+  }
+  const line1 = `Pull request #${row.number} (${row.url}) cannot be merged yet: ${reasons.join('; ')}.`;
+  const line2 = head
+    ? `Fix it on its branch (${head}), push, and say when it is ready to merge.`
+    : 'Fix it on its branch, push, and say when it is ready to merge.';
+  return `${line1}\n${line2}`;
+}
+
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length);
   let next = 0;
@@ -140,6 +179,7 @@ export class PullRequests {
   protected readonly wait: (ms: number) => Promise<void>;
   protected readonly log: Pick<Console, 'warn'>;
   protected readonly changed?: (view: PullRequestsView) => void;
+  protected readonly wake?: () => void;
 
   private currentView: PullRequestsView = { rows: [], at: 0, asking: false };
   private inflight: Promise<PullRequestsView> | null = null;
@@ -149,6 +189,12 @@ export class PullRequests {
 
   private links = new Map<string, PrLink>();
   private live = new Map<string, PrLive>();
+  // Mention-only PRs already observed as MERGED or CLOSED; skipped on later refreshes.
+  private endedMentions = new Set<string>();
+  // Keys currently inside merge() to refuse duplicate concurrent merges.
+  private merging = new Set<string>();
+  // Keys actively showing `busy: 'merging'` in the view.
+  private busyMerging = new Set<string>();
   // Login -> token kept in memory only for the lifetime of this process.
   private tokens = new Map<string, string>();
   private knownLogins: string[] = [];
@@ -165,6 +211,7 @@ export class PullRequests {
     this.wait = opts.wait ?? sleep;
     this.log = opts.log ?? console;
     this.changed = opts.changed;
+    this.wake = opts.wake;
     this.accounts = this.readAccounts();
   }
 
@@ -223,6 +270,138 @@ export class PullRequests {
     return flight;
   }
 
+  /** Ties the PR of a thread's pushed branch right after a run finishes; never throws. */
+  async runEnded(item: { id: string; baseBranch?: string | null }, slug: string, folder: string | null): Promise<void> {
+    if (!folder) return;
+    try {
+      const info = await branchOf(this.git, folder);
+      if (!info) return;
+      if (item.baseBranch && info.branch === item.baseBranch) return;
+
+      const token = await this.tokenFor(info.repo);
+      if (!token) return;
+      const found = await prOfBranch(this.gh, token, info.repo, info.branch);
+      if (!found) return;
+
+      const dir = this.store.productDir(slug);
+      const key = prKey(info.repo, found.number);
+      const existing = foldLinks(readPrLinks(dir)).get(key);
+      const alreadyExact =
+        existing !== undefined
+        && existing.mergedAt === undefined
+        && existing.closedAt === undefined
+        && existing.product === slug
+        && existing.thread === item.id
+        && existing.head === info.branch
+        && TRUST[existing.source] >= TRUST.folder;
+      if (!alreadyExact) {
+        appendPrLink(dir, {
+          repo: info.repo,
+          number: found.number,
+          url: found.url,
+          product: slug,
+          thread: item.id,
+          head: info.branch,
+          source: 'folder',
+          at: this.now(),
+        });
+      }
+      await this.refresh({ force: true });
+    } catch (err) {
+      this.log.warn(`pull-requests: runEnded failed for ${slug}/${item.id}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /** Re-checks readiness, merges at the observed head commit, and ships/closes the linked thread. */
+  async merge(key: { repo: string; number: number }): Promise<PrActionResult> {
+    const k = prKey(key.repo, key.number);
+    if (this.merging.has(k)) {
+      return { ok: false, said: 'Already merging.' };
+    }
+    this.merging.add(k);
+    try {
+      const token = await this.tokenFor(key.repo);
+      if (!token) {
+        return { ok: false, said: `This account cannot merge in ${key.repo}.` };
+      }
+
+      const live = await viewPr(this.gh, token, key.repo, key.number);
+      if (!live) {
+        return { ok: false, said: 'Could not read this pull request from GitHub.' };
+      }
+      if (live.state !== 'OPEN') {
+        return { ok: false, said: 'It is already merged or closed.' };
+      }
+      const { group, why } = sortOf(live);
+      if (group === 'draft') {
+        return { ok: false, said: 'It is still a draft.' };
+      }
+      if (group !== 'ready') {
+        const firstReason = why.length > 0 ? whyWords(why[0], live.base, live.checks.failed) : 'Blocked';
+        return { ok: false, said: `Not ready to merge: ${firstReason}.` };
+      }
+
+      const facts = await mergeFacts(this.gh, token, key.repo);
+      if (!facts || !facts.canPush) {
+        return { ok: false, said: `This account cannot merge in ${key.repo}.` };
+      }
+      const method = mergeMethodFor(facts);
+      if (!method) {
+        return { ok: false, said: 'This repository allows no merge method.' };
+      }
+
+      this.setBusy(k, true);
+      const res = await mergePr(this.gh, token, key.repo, key.number, method, live.headOid);
+      if (!res.ok) {
+        this.setBusy(k, false);
+        await this.refresh({ force: true });
+        return res;
+      }
+
+      const after = await viewPr(this.gh, token, key.repo, key.number);
+      this.setBusy(k, false);
+      if (after && after.state === 'MERGED') {
+        const link = this.linkOf(key.repo, key.number) ?? this.findLinkOnDisk(key.repo, key.number);
+        if (link && link.mergedAt === undefined) {
+          await this.sawMerged(link, after);
+        }
+        await this.refresh({ force: true });
+        return { ok: true };
+      }
+      if (after && after.state === 'OPEN') {
+        await this.refresh({ force: true });
+        return { ok: true, said: 'Queued to merge.' };
+      }
+      await this.refresh({ force: true });
+      return { ok: true };
+    } finally {
+      this.setBusy(k, false);
+      this.merging.delete(k);
+    }
+  }
+
+  /** Replies on the PR's thread with what blocks the merge and wakes the supervisor to start a turn. */
+  async sendBack(key: { repo: string; number: number }): Promise<PrActionResult> {
+    const k = prKey(key.repo, key.number);
+    const row = this.currentView.rows.find((r) => prKey(r.repo, r.number) === k);
+    if (!row || !row.thread) {
+      return { ok: false, said: 'There is no thread to send this to.' };
+    }
+    if (!threadCanFix(row.why)) {
+      return { ok: false, said: 'Nothing here a thread can fix.' };
+    }
+    const existing = this.findThread(row.thread.product, row.thread.id);
+    if (!existing) {
+      return { ok: false, said: 'There is no thread to send this to.' };
+    }
+    const head = this.liveOf(key.repo, key.number)?.head || this.linkOf(key.repo, key.number)?.head || '';
+    const words = sendBackWords(row, head);
+    // Mirror main/ipc.mts zero:answer: answerItem with status 'open' reopens even a done thread, then wake starts the turn.
+    this.store.answerItem?.(row.thread.product, row.thread.id, { answer: words, typed: words, status: 'open' });
+    this.wake?.();
+    return { ok: true };
+  }
+
   protected linkOf(repo: string, number: number): PrLink | undefined {
     return this.links.get(prKey(repo, number));
   }
@@ -264,10 +443,63 @@ export class PullRequests {
   }
 
   protected async sawMerged(link: PrLink, live: PrLive): Promise<void> {
+    const key = prKey(link.repo, link.number);
+    if (link.mergedAt !== undefined || this.links.get(key)?.mergedAt !== undefined) return;
+    // Append mergedAt FIRST so a second refresh or concurrent check can never ship the thread twice.
     const mergedAt = (live.mergedAt ? parseDateMs(live.mergedAt) : 0) || this.now();
     const closed: PrLink = { ...link, at: this.now(), mergedAt };
     appendPrLink(this.store.productDir(link.product), closed);
-    this.links.set(prKey(link.repo, link.number), closed);
+    this.links.set(key, closed);
+
+    // A mention tie only proves the thread named the PR, not that the thread's own work is done.
+    if (link.source !== 'agent' && link.source !== 'folder') return;
+    const item = this.findThread(link.product, link.thread);
+    if (!item) return;
+    const labels = Array.isArray(item.labels) ? item.labels.filter((l) => l !== 'ship') : [];
+    // Same call shape as main/ship-queue.mts on a successful ship.
+    this.store.shipped?.(link.product, link.thread, { sha: live.mergeCommit ?? null, labels });
+  }
+
+  private setBusy(key: string, busy: boolean): void {
+    const had = this.busyMerging.has(key);
+    if (busy === had) return;
+    if (busy) this.busyMerging.add(key);
+    else this.busyMerging.delete(key);
+
+    let touched = false;
+    const rows = this.currentView.rows.map((r) => {
+      if (prKey(r.repo, r.number) !== key) return r;
+      touched = true;
+      if (busy) return { ...r, busy: 'merging' as const };
+      const { busy: _cleared, ...rest } = r;
+      return rest;
+    });
+    if (touched) {
+      this.currentView = { ...this.currentView, rows };
+      this.emit();
+    }
+  }
+
+  private findThread(product: string, id: string): PrItem | null {
+    if (this.store.readItem) {
+      try {
+        return this.store.readItem(product, id, this.now());
+      } catch {
+        return null;
+      }
+    }
+    return this.store.listItems(this.now()).find((i) => i.product === product && i.id === id) ?? null;
+  }
+
+  private findLinkOnDisk(repo: string, number: number): PrLink | undefined {
+    const key = prKey(repo, number);
+    const lines: PrLink[] = [];
+    for (const product of this.store.listProducts()) {
+      try {
+        lines.push(...readPrLinks(this.store.productDir(product.slug)));
+      } catch { /* skip unreadable product */ }
+    }
+    return foldLinks(lines).get(key);
   }
 
   private emit(): void {
@@ -418,7 +650,7 @@ export class PullRequests {
       for (const parsed of allPrUrls(text)) {
         const key = prKey(parsed.repo, parsed.number);
         const held = mentions.get(key);
-        if (!held || (item.createdAt ?? 0) > (held.item.createdAt ?? 0)) {
+        if (!held || betterMention(item, held.item)) {
           mentions.set(key, { item, ...parsed });
         }
       }
@@ -445,6 +677,7 @@ export class PullRequests {
       }
     }
     for (const [key, mention] of mentions) {
+      if (this.endedMentions.has(key)) continue;
       const existingLink = foldedLinks.get(key);
       if (existingLink && (existingLink.mergedAt !== undefined || existingLink.closedAt !== undefined)) continue;
       if (!targets.has(key)) {
@@ -467,10 +700,14 @@ export class PullRequests {
     }
     this.live = fetched;
 
-    // Record terminal state changes for linked PRs that merged or closed on GitHub.
+    // Record terminal state changes for linked PRs, and remember ended mention-only PRs so they are not re-read.
     for (const [key, live] of fetched) {
       const link = this.links.get(key);
-      if (!link || link.mergedAt !== undefined || link.closedAt !== undefined) continue;
+      if (!link) {
+        if (live.state !== 'OPEN') this.endedMentions.add(key);
+        continue;
+      }
+      if (link.mergedAt !== undefined || link.closedAt !== undefined) continue;
       if (live.state === 'MERGED') {
         await this.sawMerged(link, live);
       } else if (live.state === 'CLOSED') {
@@ -565,6 +802,7 @@ export class PullRequests {
         canMerge: group === 'ready',
         canSendBack: Boolean(thread) && threadCanFix(why),
         ...(thread ? { thread } : {}),
+        ...(this.busyMerging.has(key) ? { busy: 'merging' as const } : {}),
       });
     }
 
