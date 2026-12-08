@@ -1,0 +1,14 @@
+/* Minimal additions for the PRs place over threads/pages.css.
+   Row height, grid tracks, typography, headings, and empty layout all come from
+   pages.css (.th-table, .th-head, .th-section, .th-grid, .th-empty, .th-new). */
+
+.pr-num { text-decoration: none; }
+.pr-num:hover { color: var(--text-dim); }
+
+.pr-thread { text-transform: none; letter-spacing: normal; min-width: 0; font-family: inherit; font-size: 13px; }
+.pr-thread-btn { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.pr-thread-btn:hover { color: var(--text); }
+.pr-thread-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.th-empty.pr-empty { flex-direction: column; gap: 14px; }
+.pr-offline { padding: 8px var(--row-r, 24px) 4px var(--text-x, 32px); font-size: 12.5px; line-height: 18px; color: var(--text-faint); }

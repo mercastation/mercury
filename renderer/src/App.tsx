@@ -183,6 +183,10 @@ import { DemandCrumb, DemandPage, DemandsDoor, DemandsList, PlaceTitle, TodayBut
 import { demandByThread, demandRows, demandTabs, finishedThisWeek, type DemandRecord, type DemandTabId, type Place as ThreadPlace } from './demands/demand-rules';
 import { DemandPlacingContext, DemandsContext } from './demands/demands-context';
 import { dayKey } from '../../shared/demands.mts';
+// MERCURY: PRs place component, rules, and types (shared/pull-requests.mts).
+import { PullsList } from './pulls/PullsPlace';
+import { EMPTY_MERGE_HOLD } from './pulls/pull-rules';
+import type { PullRequestsView } from '../../shared/pull-requests.mts';
 import { UsagePill } from './components/UsagePill';
 import { engineWordFor } from './byline';
 import { lastUsedEngine } from './usage-last-used';
@@ -2207,6 +2211,10 @@ export default function App() {
   const [demands, setDemands] = useState<DemandRecord[]>([]);
   const loadDemands = useCallback(() => { api.demands().then(setDemands).catch(() => {}); }, []);
   useEffect(loadDemands, [snap, loadDemands]);
+  // MERCURY: PRs place state, loader, and push subscription (shared/pull-requests.mts).
+  const [pulls, setPulls] = useState<PullRequestsView | null>(null);
+  const loadPulls = useCallback(() => { api.pullRequests().then(setPulls).catch(() => {}); }, []);
+  useEffect(() => api.onPullRequestsChanged(setPulls), []);
   const demandPlace = useMemo(() => {
     const at = new Map<string, ThreadPlace>();
     const put = (rows: readonly { product?: string; id?: string }[], place: ThreadPlace) => { for (const r of rows) if (r.product && r.id) at.set(`${r.product}:${r.id}`, place); };
@@ -2490,6 +2498,8 @@ export default function App() {
   const [filesPage, setFilesPage] = useState<{ project: string | null } | null>(null);
   // The Demands place: the tab it is on and the demand that is open, by project and id.
   const [demandsPage, setDemandsPage] = useState<{ tab: DemandTabId; open: string | null } | null>(null);
+  // MERCURY: whether the PRs place is open.
+  const [pullsPage, setPullsPage] = useState<boolean>(false);
   // Home is where the app opens on a computer; any other page put in front of
   // it hides it, and closing that page brings it back. A phone has no Home and
   // no skies.
@@ -4093,18 +4103,27 @@ export default function App() {
   const nothingToActOn = !focused && !pointed && (listCovered || (!multiSel.size && !keyLead && !stops.length));
   // A teammate's thread opened from a page in Team is still in Team.
   const cardFromPlace = homeLayout === 'chats' && !!chatsPlace && !!openCard;
-  useEffect(() => { if (roomsUi.openId || teammatesUi.open) { setFilesPage(null); setDemandsPage(null); } }, [roomsUi.openId, teammatesUi.open]);
+  // MERCURY: also clear PRs whenever Rooms/Teammates/Files/Demands/Chats open.
+  useEffect(() => { if (roomsUi.openId || teammatesUi.open) { setFilesPage(null); setDemandsPage(null); setPullsPage(false); } }, [roomsUi.openId, teammatesUi.open]);
   const openFiles = (project: string | null) => {
     roomsUi.leave(); teammatesUi.leave(); setChatsPlace(null); setTeamOpen(false); setSettingsOpen(false); setSettingsPane(null);
-    closeSearch(); setFocused(null); setFocusedRepeat(null); setDemandsPage(null); setFilesPage({ project });
+    closeSearch(); setFocused(null); setFocusedRepeat(null); setDemandsPage(null); setPullsPage(false); setFilesPage({ project });
   };
   /** Demands, on the tab it was left on; `open` is one demand's own page. */
   const openDemands = (open: string | null = null) => {
     roomsUi.leave(); teammatesUi.leave(); setChatsPlace(null); setTeamOpen(false); setOpenCard(null); setSettingsOpen(false); setSettingsPane(null); setHomeOpen(false);
-    closeSearch(); setFocused(null); setFocusedRepeat(null); setFilesPage(null);
+    closeSearch(); setFocused(null); setFocusedRepeat(null); setFilesPage(null); setPullsPage(false);
     setDemandsPage((was) => ({ tab: was?.tab ?? 'today', open }));
   };
   const demandsShown = !!demandsPage && !teammatesShown && !roomShown && !settingsOpen && !teamShown && !focused && !focusedRepeat && search === null;
+  // MERCURY: PRs place opener and shown guard, modelled on Demands.
+  const openPulls = () => {
+    roomsUi.leave(); teammatesUi.leave(); setChatsPlace(null); setTeamOpen(false); setOpenCard(null); setSettingsOpen(false); setSettingsPane(null); setHomeOpen(false);
+    closeSearch(); setFocused(null); setFocusedRepeat(null); setFilesPage(null); setDemandsPage(null);
+    setPullsPage(true);
+    loadPulls();
+  };
+  const pullsShown = pullsPage && !teammatesShown && !roomShown && !settingsOpen && !teamShown && !focused && !focusedRepeat && search === null;
   const demandOpen = demandsShown && demandsPage?.open ? demandRowsNow.find((r) => demandKey(r.demand) === demandsPage.open) ?? null : null;
   const changeDemand = (row: { demand: DemandRecord }, patch: Parameters<typeof api.setDemand>[0]['patch']) => {
     void api.setDemand({ product: row.demand.product, id: row.demand.id, patch }).then(loadDemands).catch((e: Error) => showToast(e.message));
@@ -4119,7 +4138,8 @@ export default function App() {
   // With teammates on, Groups is Chats: your AI teammates, people and groups
   // in one list, and the sidebar's row opens the chat you had open last.
   const openChatsPlace = (key: string) => {
-    roomsUi.leave(); teammatesUi.leave(); setChatsDirect(null); setFilesPage(null); setDemandsPage(null); setTeamOpen(false);
+    // MERCURY: also clear PRs when opening a Chats place.
+    roomsUi.leave(); teammatesUi.leave(); setChatsDirect(null); setFilesPage(null); setDemandsPage(null); setPullsPage(false); setTeamOpen(false);
     setSettingsOpen(false); setSettingsPane(null); closeSearch(); setFocused(null); setFocusedRepeat(null); setEvPick(null);
     if (key.startsWith('person:')) {
       const direct = personDirect(key.slice('person:'.length));
@@ -7169,7 +7189,8 @@ export default function App() {
 
   // Leaving Chats forgets which conversation was open there, or the same row
   // opened from Needs you lands back on the Chats screen with another reply box.
-  const openView = (next: View) => { roomsUi.leave(); setChatsDirect(null); teammatesUi.leave(); setFilesPage(null); setDemandsPage(null); setTeamOpen(false); setOpenCard(null); setSettingsOpen(false); setSettingsPane(null); closeSearch(); setView(next); setFocused(null); setFocusedRepeat(null); setSelected(0); setMultiSel(new Set()); setEvPick(null); setTodayOn(false); setChatsPlace(null); setHomeOpen(false); };
+  // MERCURY: also clear PRs when opening an inbox view.
+  const openView = (next: View) => { roomsUi.leave(); setChatsDirect(null); teammatesUi.leave(); setFilesPage(null); setDemandsPage(null); setPullsPage(false); setTeamOpen(false); setOpenCard(null); setSettingsOpen(false); setSettingsPane(null); closeSearch(); setView(next); setFocused(null); setFocusedRepeat(null); setSelected(0); setMultiSel(new Set()); setEvPick(null); setTodayOn(false); setChatsPlace(null); setHomeOpen(false); };
 
   // THE WALKTHROUGH'S WAY BACK, from a page it has no tip on to where its last tip stood.
   const walkElsewhere = settingsOpen || teamShown || filesShown || teammatesShown || roomShown || chatsPlaceShown || search !== null;
@@ -8052,7 +8073,7 @@ export default function App() {
         onAccount={() => { setTeamOpen(false); setOpenCard(null); closeSearch(); setFocused(null); setInviteFocus(false); setSettingsPane('team'); setSettingsVisit((n) => n + 1); setSettingsOpen(true); }}
         onSignOut={() => { void api.teamSignOut().then(() => refresh()); }}
         onTeam={() => { setSettingsOpen(false); setSettingsPane(null); closeSearch(); setFocused(null); setOpenCard(null); setTeamOpen(true); }} onSettings={() => { setTeamOpen(false); setSettingsPane(null); setSettingsVisit((n) => n + 1); setSettingsOpen(true); }} inboxCount={inboxCount} scheduledCount={scheduledCount} view={view} collapsed={sideFolded} onSearch={openSearch} onCompose={() => setModal('compose')} onView={openView}
-        onHome={homeOn ? goHome : undefined} homePage={homeShown} onTeammatesPage={teammatesShown} onDemands={() => openDemands()} demandsPage={demandsShown} onFiles={() => openFiles(null)} filesPage={filesShown} rail={narrowSidebar} onHover={setRailOpen} onGroupsPage={roomOnTeam || directOpen || chatsPlaceShown || cardFromPlace}
+        onHome={homeOn ? goHome : undefined} homePage={homeShown} onTeammatesPage={teammatesShown} onDemands={() => openDemands()} demandsPage={demandsShown} onPulls={openPulls} pullsPage={pullsShown} onFiles={() => openFiles(null)} filesPage={filesShown} rail={narrowSidebar} onHover={setRailOpen} onGroupsPage={roomOnTeam || directOpen || chatsPlaceShown || cardFromPlace}
         /* Without Groups the one row under Threads is Chats, and only while there are teammates. */
         groups={roomsUi.live ? roomsUi.sidebarGroups(roomOnTeam || directOpen || teammatesShown || chatsPlaceShown || cardFromPlace, teammatesUi.live || homeLayout === 'chats' ? openChats : undefined, homeLayout === 'chats' ? 'Team' : undefined) : teammatesUi.rail(teammatesShown)} />
       {/* THE REACH (w-5dcff78971). The corner is transparent and it is the
@@ -8126,9 +8147,10 @@ export default function App() {
               <CrossIcon />
             </button>
           </nav>
-        ) : (settingsOpen ? <div className="workspace-page-heading"><button className="workspace-back" aria-label="Back to previous page" title="Back to previous page (Esc)" onClick={() => { setSettingsOpen(false); setSettingsPane(null); }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button><h1 className="workspace-title">{settingsPage === 'projects' ? 'Projects' : settingsPage === 'team' ? 'Team' : 'Settings'}</h1></div> : focused ? (inChats ? <><div className="gc-head"><div className="gc-head-col"><span className="workspace-title gc-col-title">{homeLayout === 'chats' ? 'Team' : 'Chats'}</span></div><div className="workspace-task-header cx-task-header" ref={setTaskHeader} /></div><div className="workspace-artifact-header" ref={setArtifactHeader} /></> : <><div className="workspace-task-header" ref={setTaskHeader} /><div className="workspace-artifact-header" ref={setArtifactHeader} /></>) : (demandsShown ? (demandOpen ? <div className="workspace-task-header"><DemandCrumb row={demandOpen} onBack={() => openDemands(null)} onRename={async (name) => { await api.setDemand({ product: demandOpen.demand.product, id: demandOpen.demand.id, patch: { name } }); loadDemands(); return true; }} /></div> : <PlaceTitle onInbox={() => openView('inbox')} />) : filesShown ? <h1 className="workspace-title">Files</h1> : chatsPlaceShown ? <h1 className="workspace-title">Team</h1> : teamShown ? (openCard && snap?.team?.signedIn && snap.team.team ? <div className="workspace-task-header" ref={setTeamHeader} /> : <h1 className="workspace-title">{openCard ? (cardFromPlace ? 'Team' : 'Inbox') : 'Team'}</h1>) : evOn ? <h1 className="workspace-title">Inbox</h1> : teammatesShown ? teammatesUi.title : roomsUi.live && !roomShown ? <h1 className="workspace-title">Inbox</h1> : roomShown && roomsUi.heading ? roomsUi.heading.title : <h1 className="workspace-title">Inbox</h1>))}
+        // MERCURY: PRs place title and DemandsDoor guard.
+        ) : (settingsOpen ? <div className="workspace-page-heading"><button className="workspace-back" aria-label="Back to previous page" title="Back to previous page (Esc)" onClick={() => { setSettingsOpen(false); setSettingsPane(null); }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button><h1 className="workspace-title">{settingsPage === 'projects' ? 'Projects' : settingsPage === 'team' ? 'Team' : 'Settings'}</h1></div> : focused ? (inChats ? <><div className="gc-head"><div className="gc-head-col"><span className="workspace-title gc-col-title">{homeLayout === 'chats' ? 'Team' : 'Chats'}</span></div><div className="workspace-task-header cx-task-header" ref={setTaskHeader} /></div><div className="workspace-artifact-header" ref={setArtifactHeader} /></> : <><div className="workspace-task-header" ref={setTaskHeader} /><div className="workspace-artifact-header" ref={setArtifactHeader} /></>) : (pullsShown ? <h1 className="workspace-title">PRs</h1> : demandsShown ? (demandOpen ? <div className="workspace-task-header"><DemandCrumb row={demandOpen} onBack={() => openDemands(null)} onRename={async (name) => { await api.setDemand({ product: demandOpen.demand.product, id: demandOpen.demand.id, patch: { name } }); loadDemands(); return true; }} /></div> : <PlaceTitle onInbox={() => openView('inbox')} />) : filesShown ? <h1 className="workspace-title">Files</h1> : chatsPlaceShown ? <h1 className="workspace-title">Team</h1> : teamShown ? (openCard && snap?.team?.signedIn && snap.team.team ? <div className="workspace-task-header" ref={setTeamHeader} /> : <h1 className="workspace-title">{openCard ? (cardFromPlace ? 'Team' : 'Inbox') : 'Team'}</h1>) : evOn ? <h1 className="workspace-title">Inbox</h1> : teammatesShown ? teammatesUi.title : roomsUi.live && !roomShown ? <h1 className="workspace-title">Inbox</h1> : roomShown && roomsUi.heading ? roomsUi.heading.title : <h1 className="workspace-title">Inbox</h1>))}
         {/* The way to Demands on a phone, which has no sidebar: its name beside the Inbox's (demands/demands.css). */}
-        {search === null && !focused && !focusedRepeat && !settingsOpen && !teamShown && !demandsShown && !filesShown && !chatsPlaceShown && !teammatesShown && !roomShown && <DemandsDoor onOpen={() => openDemands()} />}
+        {search === null && !focused && !focusedRepeat && !settingsOpen && !teamShown && !pullsShown && !demandsShown && !filesShown && !chatsPlaceShown && !teammatesShown && !roomShown && <DemandsDoor onOpen={() => openDemands()} />}
         {/* THE PLUS, THE COMMAND MARK AND THE COG STEP OFF WHILE SHE IS
             SEARCHING, and that is the half of the chosen design that is not the
             cross. It is forced, not chosen: .topbar and .body carry the same 22px
@@ -8314,7 +8336,12 @@ export default function App() {
               {homeShown && sky && <SkyBackdrop art={sky.home ?? sky.art} from={sky.dark || sky.home ? 40 : 150} span={sky.dark || sky.home ? 300 : 240} />}
               {skyOnInbox && sky && <InboxSky art={sky.art} />}
               {skyOnPlace && sky && <InboxSky art={sky.art} />}
-              {demandsShown ? (demandOpen ? (
+              {/* MERCURY: PRs place body, directly before Demands. */}
+              {pullsShown ? (
+                <PullsList view={pulls} now={now} items={items} onOpenThread={openItem}
+                  onOpenLink={(url) => { window.open(url, '_blank', 'noreferrer'); }}
+                  onMerge={() => {}} onSendBack={() => {}} held={EMPTY_MERGE_HOLD} />
+              ) : demandsShown ? (demandOpen ? (
                 <DemandPage row={demandOpen}
                   onOpenThread={(item) => { setFocused(item); markSeen(item); }}
                   onNewThread={() => { setComposeInitial({ product: demandOpen.demand.product, demand: demandOpen.demand.id }); setModal('compose'); }}
