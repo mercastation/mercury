@@ -1,38 +1,35 @@
 // A PULL REQUEST WITHOUT A THREAD OFFERS NO SEND BACK.
 //
-// Renders PullsList and verifies the single right-side button per row:
-// - ready row -> Merge
+// Renders PullsList and verifies the single hover action button per row:
+// - ready row -> Merge inside .th-cell-when.num.has-act
 // - blocked with a thread and a fixable reason (conflict/checks) -> Send back
 //   with title and aria-label "Send back to its thread"
-// - blocked waiting on review -> NO button
-// - blocked without a thread -> NO Send back button
-// - held row (during 3s Undo hold) -> disabled button reading "Merge"
-// - sending or busy-merging row -> disabled button reading "Merging…"
-// - busy sent-back row -> disabled button reading "Sent back"
-// - buttons sit at rest in their own trailing .pr-cell-act column after Opened
+// - blocked waiting on review -> NO button and no has-act
+// - blocked without a thread -> NO Send back button and no has-act
+// - held (during 3s Undo hold), sending, or busy (merging / sent-back) -> NO button
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { PrRow } from '../shared/pull-requests.mts';
 import { PullsList } from '../renderer/src/pulls/PullsPlace.tsx';
-import { EMPTY_MERGE_HOLD, pullRowKey, startMergeHold, type MergeHold } from '../renderer/src/pulls/pull-rules.ts';
+import { EMPTY_MERGE_HOLD, pullRowKey, startMergeHold, type MergeHold, type PullTab } from '../renderer/src/pulls/pull-rules.ts';
 import { fixturePulls, fixturePullsNow } from '../renderer/src/pulls/fixture-pulls.ts';
 import { fixtureSnapshot } from '../renderer/src/fixtures.ts';
 
 globalThis.React = React;
 
-function renderRows(rows: PrRow[], held: MergeHold = EMPTY_MERGE_HOLD, sending?: ReadonlySet<string>) {
+function renderRows(rows: PrRow[], tab: PullTab, held: MergeHold = EMPTY_MERGE_HOLD, sending?: ReadonlySet<string>) {
   return renderToStaticMarkup(
     React.createElement(PullsList, {
       view: { rows, at: fixturePullsNow, asking: false },
       now: fixturePullsNow,
       items: fixtureSnapshot.items,
+      tab,
+      onTab() {},
       onOpenThread() {},
       onOpenLink() {},
       onMerge() {},
       onSendBack() {},
-      onCheckAgain() {},
       held,
       sending,
     }),
@@ -46,33 +43,44 @@ function rowChunk(html: string, key: string): string {
   return next === -1 ? html.slice(start) : html.slice(start, next);
 }
 
-describe('row action buttons in PullsList', () => {
-  const html = renderRows(fixturePulls);
+describe('row hover action buttons in PullsList', () => {
+  const readyHtml = renderRows(fixturePulls, 'ready');
+  const blockedHtml = renderRows(fixturePulls, 'blocked');
+  const draftHtml = renderRows(fixturePulls, 'draft');
 
-  it('draws Merge on ready rows (with or without a thread)', () => {
-    const readyWithThread = rowChunk(html, 'acme/kestrel#418');
-    expect(readyWithThread).toContain('class="th-row-act pr-act-merge">Merge</button>');
+  it('draws stock Merge hover action on ready rows (with or without a thread)', () => {
+    const readyWithThread = rowChunk(readyHtml, 'acme/kestrel#418');
+    expect(readyWithThread).toContain('<div class="th-cell-when num has-act"><span class="th-when">');
+    expect(readyWithThread).toContain('<button type="button" class="th-row-act">Merge</button></div>');
     expect(readyWithThread).not.toContain('Send back');
 
-    const readyNoThread = rowChunk(html, 'acme/onboard#109');
-    expect(readyNoThread).toContain('class="th-row-act pr-act-merge">Merge</button>');
+    const readyNoThread = rowChunk(readyHtml, 'acme/onboard#109');
+    expect(readyNoThread).toContain('<div class="th-cell-when num has-act"><span class="th-when">');
+    expect(readyNoThread).toContain('<button type="button" class="th-row-act">Merge</button></div>');
   });
 
   it('draws Send back with title and aria-label on blocked rows with a thread and conflict or failing check', () => {
-    const conflict = rowChunk(html, 'acme/onboard#104');
+    const conflict = rowChunk(blockedHtml, 'acme/onboard#104');
+    expect(conflict).toContain('class="th-cell-when num has-act"');
     expect(conflict).toContain('title="Send back to its thread"');
     expect(conflict).toContain('aria-label="Send back to its thread"');
     expect(conflict).toContain('>Send back</button>');
 
-    const failing = rowChunk(html, 'acme/kestrel#412');
+    const failing = rowChunk(blockedHtml, 'acme/kestrel#412');
+    expect(failing).toContain('class="th-cell-when num has-act"');
     expect(failing).toContain('>Send back</button>');
   });
 
-  it('draws no button on a row waiting on review or a blocked row without a thread', () => {
-    const review = rowChunk(html, 'acme/thicket#73');
+  it('draws no button and no has-act on a row waiting on review, a blocked row without a thread, or a draft', () => {
+    const review = rowChunk(blockedHtml, 'acme/thicket#73');
+    expect(review).not.toContain('has-act');
     expect(review).not.toContain('th-row-act');
     expect(review).not.toContain('Send back');
     expect(review).not.toContain('Merge');
+
+    const draft = rowChunk(draftHtml, 'acme/onboard#98');
+    expect(draft).not.toContain('has-act');
+    expect(draft).not.toContain('th-row-act');
 
     // A blocked-by-conflict row with NO thread (canSendBack: false) offers no Send back.
     const conflictNoThread: PrRow = {
@@ -89,48 +97,35 @@ describe('row action buttons in PullsList', () => {
       canMerge: false,
       canSendBack: false,
     };
-    const conflictHtml = renderRows([conflictNoThread]);
+    const conflictHtml = renderRows([conflictNoThread], 'blocked');
+    expect(conflictHtml).not.toContain('has-act');
     expect(conflictHtml).not.toContain('th-row-act');
     expect(conflictHtml).not.toContain('Send back');
   });
 
-  it('keeps the button in its own trailing column visible at rest without hiding Opened', () => {
-    const readyRow = rowChunk(html, 'acme/kestrel#418');
-    expect(readyRow).toContain('<div class="th-cell-when num"><span class="th-when">');
-    expect(readyRow).not.toContain('has-act');
-    expect(readyRow).toContain('<div class="pr-cell-act"><button type="button" class="th-row-act pr-act-merge">Merge</button></div>');
-
-    const reviewRow = rowChunk(html, 'acme/thicket#73');
-    expect(reviewRow).toContain('<div class="pr-cell-act"></div>');
-
-    const pullsCss = readFileSync(new URL('../renderer/src/pulls/pulls.css', import.meta.url), 'utf8');
-    expect(pullsCss).toMatch(/\.pr-cell-act\s+\.th-row-act\s*\{[^}]*opacity:\s*1[^}]*pointer-events:\s*auto/);
-  });
-
-  it('keeps the button reading disabled Merge during the 3s hold, and Merging… only while sending or busy merging', () => {
+  it('omits the button during the 3s hold, while sending, or while busy merging', () => {
     const readyKey = pullRowKey(fixturePulls[0]);
-    const heldHtml = renderRows(fixturePulls, startMergeHold(EMPTY_MERGE_HOLD, readyKey));
-    const heldRow = rowChunk(heldHtml, readyKey);
-    expect(heldRow).toMatch(/<button[^>]*class="th-row-act pr-act-merge"[^>]*disabled=""[^>]*>Merge<\/button>/);
-    expect(heldRow).not.toContain('Merging…');
+    const heldRow = rowChunk(renderRows(fixturePulls, 'ready', startMergeHold(EMPTY_MERGE_HOLD, readyKey)), readyKey);
+    expect(heldRow).not.toContain('has-act');
+    expect(heldRow).not.toContain('th-row-act');
 
-    const sendingHtml = renderRows(fixturePulls, EMPTY_MERGE_HOLD, new Set([readyKey]));
-    const sendingRow = rowChunk(sendingHtml, readyKey);
-    expect(sendingRow).toContain('pr-busy');
-    expect(sendingRow).toMatch(/<button[^>]*class="th-row-act pr-act-merge"[^>]*disabled=""[^>]*>Merging…<\/button>/);
+    const sendingRow = rowChunk(renderRows(fixturePulls, 'ready', EMPTY_MERGE_HOLD, new Set([readyKey])), readyKey);
+    expect(sendingRow).not.toContain('has-act');
+    expect(sendingRow).not.toContain('th-row-act');
+    expect(sendingRow).toContain('<span class="th-st s-running" aria-hidden="true"></span>Merging');
 
     const busyRow: PrRow = { ...fixturePulls[1], busy: 'merging' };
-    const busyHtml = renderRows([busyRow]);
-    expect(busyHtml).toContain('pr-busy');
-    expect(busyHtml).toMatch(/disabled=""[^>]*>Merging…<\/button>/);
+    const busyHtml = renderRows([busyRow], 'ready');
+    expect(busyHtml).not.toContain('has-act');
+    expect(busyHtml).not.toContain('th-row-act');
+    expect(busyHtml).toContain('<span class="th-st s-running" aria-hidden="true"></span>Merging');
   });
 
-  it('draws a disabled Sent back button for a busy sent-back row', () => {
+  it('omits the button and marks status Sent back on a busy sent-back row', () => {
     const sentBackRow: PrRow = { ...fixturePulls[2], busy: 'sent-back', canSendBack: false };
-    const sentBackHtml = renderRows([sentBackRow]);
-    const chunk = rowChunk(sentBackHtml, pullRowKey(sentBackRow));
-    expect(chunk).toContain('pr-busy');
-    expect(chunk).toMatch(/<button[^>]*class="th-row-act"[^>]*disabled=""[^>]*>Sent back<\/button>/);
-    expect(chunk).not.toContain('>Send back<');
+    const chunk = rowChunk(renderRows([sentBackRow], 'blocked'), pullRowKey(sentBackRow));
+    expect(chunk).not.toContain('has-act');
+    expect(chunk).not.toContain('th-row-act');
+    expect(chunk).toContain('<span class="th-st s-running" aria-hidden="true"></span>Sent back');
   });
 });

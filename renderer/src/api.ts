@@ -20,7 +20,7 @@ import { fixtureDemands } from './demands/fixture-demands';
 import type { DemandPatch, DemandRecord } from './demands/demand-rules';
 // MERCURY: PRs place bridge types and fixture rows (shared/pull-requests.mts).
 import type { PrActionResult, PullRequestsView } from '../../shared/pull-requests.mts';
-import { fixturePulls, fixturePullsNow } from './pulls/fixture-pulls';
+import { fixturePulls, fixturePullsDayOne, fixturePullsNow } from './pulls/fixture-pulls';
 import { NAME, Name } from '../../shared/product-name.mjs';
 import type { CarryState } from '../../shared/carried-files.mts';
 import type { WasBeforeClose } from '../../shared/reopen-as-it-was.mts';
@@ -107,7 +107,7 @@ const params = new URLSearchParams(search);
 const modelUpdateFixture=updateFixture(params.get('modelUpdates')==='fail',['claude','codex'].includes(params.get('modelUpdates')??'')?params.get('modelUpdates'):null);
 const useFixtures = params.has('fixtures') || typeof window === 'undefined' || !window.zero;
 const emptyFixtures = params.get('fixtures') === 'empty';
-// MERCURY: ?pulls=nogh and ?pulls=empty serve fixture states for the PRs place.
+// MERCURY: ?pulls=nogh, ?pulls=empty, and ?pulls=dayone serve fixture states for the PRs place.
 const pullsFixture = params.get('pulls');
 const fixturePullRows = [...fixturePulls];
 // ?working=3 puts three running agents into ?fixtures=empty. The empty
@@ -1619,6 +1619,7 @@ export const api = {
   async pullRequests(p?: { refresh?: boolean }): Promise<PullRequestsView> {
     if (useFixtures) {
       if (pullsFixture === 'nogh') return { rows: [], at: 1, asking: false, trouble: 'no-gh' };
+      if (pullsFixture === 'dayone') return { rows: [...fixturePullsDayOne], at: fixturePullsNow, asking: false };
       if (emptyFixtures || pullsFixture === 'empty') return { rows: [], at: fixturePullsNow, asking: false };
       return { rows: [...fixturePullRows], at: fixturePullsNow, asking: false };
     }

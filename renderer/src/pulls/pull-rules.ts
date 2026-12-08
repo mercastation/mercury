@@ -1,34 +1,77 @@
-// Pure rules for the PRs place: grouping, status wording, row action,
-// setup/trouble wording, and the 3-second merge hold state machine.
-import { prKey, whyWords, type PrGroup, type PrRow, type PullRequestsView } from '../../../shared/pull-requests.mts';
+// Pure rules for the PRs place: tabs, status mark and wording, repo name,
+// row action, setup/trouble wording, and the 3-second merge hold state machine.
+import { prKey, whyWords, type PrRow, type PullRequestsView } from '../../../shared/pull-requests.mts';
 
-export interface PrSection {
-  group: PrGroup;
-  label: string;
-  rows: PrRow[];
-}
+export type PullTab = 'ready' | 'blocked' | 'draft';
 
-const SECTION_ORDER: readonly { group: PrGroup; label: string }[] = [
-  { group: 'ready', label: 'Ready to merge' },
-  { group: 'blocked', label: 'Blocked' },
-  { group: 'draft', label: 'Drafts' },
+export const PULL_TABS: readonly { id: PullTab; label: string }[] = [
+  { id: 'ready', label: 'Ready' },
+  { id: 'blocked', label: 'Blocked' },
+  { id: 'draft', label: 'Drafts' },
 ];
 
-/** Groups pull request rows into Ready to merge, Blocked, and Drafts, omitting empty sections. */
-export function sectionsOf(rows: readonly PrRow[]): PrSection[] {
-  const sections: PrSection[] = [];
-  for (const { group, label } of SECTION_ORDER) {
-    const groupRows = rows.filter((row) => row.group === group);
-    if (groupRows.length > 0) sections.push({ group, label, rows: groupRows });
-  }
-  return sections;
+/** Rows belonging to one tab, keeping their incoming order. */
+export function tabRows(rows: readonly PrRow[], tab: PullTab): PrRow[] {
+  return rows.filter((row) => row.group === tab);
 }
 
-/** Plain status text for a PR row's Status cell: empty under Ready to merge and Drafts, reason under Blocked. */
-export function statusWords(row: PrRow): string {
-  if (row.group !== 'blocked') return '';
-  const primary = row.why[0];
-  return primary ? whyWords(primary, row.base, row.failing) : 'Blocked';
+/** Row count for each tab. */
+export function tabCounts(rows: readonly PrRow[]): Record<PullTab, number> {
+  const counts: Record<PullTab, number> = { ready: 0, blocked: 0, draft: 0 };
+  for (const row of rows) counts[row.group] += 1;
+  return counts;
+}
+
+/** First tab in display order that has a row, or ready when none do. */
+export function openingTab(rows: readonly PrRow[]): PullTab {
+  const counts = tabCounts(rows);
+  for (const { id } of PULL_TABS) {
+    if (counts[id] > 0) return id;
+  }
+  return 'ready';
+}
+
+/** Plain empty-state line for a tab (no trailing full stop). */
+export function emptyWords(tab: PullTab): string {
+  switch (tab) {
+    case 'ready': return 'Nothing ready to merge';
+    case 'blocked': return 'Nothing blocked';
+    case 'draft': return 'No drafts';
+  }
+}
+
+export type PullStatusMark = 'need' | 'held' | 'queued' | 'running' | 'scheduled';
+
+export interface PullStatus {
+  mark: PullStatusMark;
+  word: string;
+  why: string | null;
+}
+
+/** Status mark, short word, and hover-card reason for a PR row. */
+export function statusOf(row: PrRow): PullStatus {
+  if (row.busy === 'merging') return { mark: 'running', word: 'Merging', why: null };
+  if (row.busy === 'sent-back') return { mark: 'running', word: 'Sent back', why: null };
+  if (row.group === 'ready') return { mark: 'need', word: 'Ready', why: null };
+  if (row.group === 'draft') return { mark: 'scheduled', word: 'Draft', why: null };
+  const why = row.why.length > 0
+    ? row.why.map((reason) => whyWords(reason, row.base, row.failing)).join(', ')
+    : null;
+  switch (row.why[0]) {
+    case 'conflict': return { mark: 'held', word: 'Conflict', why };
+    case 'checks': return { mark: 'held', word: 'Checks failing', why };
+    case 'behind': return { mark: 'held', word: 'Behind', why };
+    case 'review': return { mark: 'queued', word: 'In review', why };
+    case 'rules': return { mark: 'queued', word: 'Blocked', why };
+    case 'pending': return { mark: 'running', word: 'Checks running', why };
+    default: return { mark: 'queued', word: 'Blocked', why };
+  }
+}
+
+/** Short repository name after the slash, or the input as-is when there is no slash. */
+export function repoName(repo: string): string {
+  const slash = repo.indexOf('/');
+  return slash === -1 ? repo : repo.slice(slash + 1);
 }
 
 export type PrRowAction = 'merge' | 'send-back' | null;
@@ -40,27 +83,15 @@ export function actionOf(row: PrRow): PrRowAction {
   return null;
 }
 
-export interface TroubleMessage {
-  words: string;
-  action?: { label: string; link: string };
-}
-
-/** Explains why GitHub pull requests could not be read, or null when healthy. */
-export function troubleWords(trouble: PullRequestsView['trouble']): TroubleMessage | null {
+/** Explains why GitHub pull requests could not be read, or null when healthy or offline. */
+export function troubleWords(trouble: PullRequestsView['trouble']): string | null {
   switch (trouble) {
     case 'no-gh':
-      return {
-        words: "Pull requests are read through GitHub's gh tool, which isn't installed.",
-        action: { label: 'Install gh', link: 'https://cli.github.com' },
-      };
+      return "GitHub's gh tool isn't installed";
     case 'signed-out':
-      return {
-        words: 'gh is signed out. Run gh auth login in a terminal, then come back.',
-      };
+      return 'gh is signed out';
     case 'offline':
-      return {
-        words: 'Offline. Showing the last reading.',
-      };
+      return null;
     default:
       return null;
   }

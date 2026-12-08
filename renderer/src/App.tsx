@@ -185,7 +185,7 @@ import { DemandPlacingContext, DemandsContext } from './demands/demands-context'
 import { dayKey } from '../../shared/demands.mts';
 // MERCURY: PRs place component, rules, and types (shared/pull-requests.mts).
 import { PullsList } from './pulls/PullsPlace';
-import { EMPTY_MERGE_HOLD, MERGE_HOLD_MS, cancelMergeHold, pullRowKey, startMergeHold, type MergeHold } from './pulls/pull-rules';
+import { EMPTY_MERGE_HOLD, MERGE_HOLD_MS, cancelMergeHold, openingTab, pullRowKey, startMergeHold, type MergeHold, type PullTab } from './pulls/pull-rules';
 import type { PrRow, PullRequestsView } from '../../shared/pull-requests.mts';
 import { UsagePill } from './components/UsagePill';
 import { engineWordFor } from './byline';
@@ -2214,7 +2214,6 @@ export default function App() {
   // MERCURY: PRs place state, loader, and push subscription (shared/pull-requests.mts).
   const [pulls, setPulls] = useState<PullRequestsView | null>(null);
   const loadPulls = useCallback(() => { api.pullRequests().then(setPulls).catch(() => {}); }, []);
-  const refreshPulls = useCallback(() => { api.pullRequests({ refresh: true }).then(setPulls).catch(() => {}); }, []);
   useEffect(() => api.onPullRequestsChanged(setPulls), []);
   const demandPlace = useMemo(() => {
     const at = new Map<string, ThreadPlace>();
@@ -2499,8 +2498,8 @@ export default function App() {
   const [filesPage, setFilesPage] = useState<{ project: string | null } | null>(null);
   // The Demands place: the tab it is on and the demand that is open, by project and id.
   const [demandsPage, setDemandsPage] = useState<{ tab: DemandTabId; open: string | null } | null>(null);
-  // MERCURY: whether the PRs place is open.
-  const [pullsPage, setPullsPage] = useState<boolean>(false);
+  // MERCURY: PRs place state; null tab means the person has not picked one yet.
+  const [pullsPage, setPullsPage] = useState<{ tab: PullTab | null } | null>(null);
   // Home is where the app opens on a computer; any other page put in front of
   // it hides it, and closing that page brings it back. A phone has no Home and
   // no skies.
@@ -4187,15 +4186,15 @@ export default function App() {
   // A teammate's thread opened from a page in Team is still in Team.
   const cardFromPlace = homeLayout === 'chats' && !!chatsPlace && !!openCard;
   // MERCURY: also clear PRs whenever Rooms/Teammates/Files/Demands/Chats open.
-  useEffect(() => { if (roomsUi.openId || teammatesUi.open) { setFilesPage(null); setDemandsPage(null); setPullsPage(false); } }, [roomsUi.openId, teammatesUi.open]);
+  useEffect(() => { if (roomsUi.openId || teammatesUi.open) { setFilesPage(null); setDemandsPage(null); setPullsPage(null); } }, [roomsUi.openId, teammatesUi.open]);
   const openFiles = (project: string | null) => {
     roomsUi.leave(); teammatesUi.leave(); setChatsPlace(null); setTeamOpen(false); setSettingsOpen(false); setSettingsPane(null);
-    closeSearch(); setFocused(null); setFocusedRepeat(null); setDemandsPage(null); setPullsPage(false); setFilesPage({ project });
+    closeSearch(); setFocused(null); setFocusedRepeat(null); setDemandsPage(null); setPullsPage(null); setFilesPage({ project });
   };
   /** Demands, on the tab it was left on; `open` is one demand's own page. */
   const openDemands = (open: string | null = null) => {
     roomsUi.leave(); teammatesUi.leave(); setChatsPlace(null); setTeamOpen(false); setOpenCard(null); setSettingsOpen(false); setSettingsPane(null); setHomeOpen(false);
-    closeSearch(); setFocused(null); setFocusedRepeat(null); setFilesPage(null); setPullsPage(false);
+    closeSearch(); setFocused(null); setFocusedRepeat(null); setFilesPage(null); setPullsPage(null);
     setDemandsPage((was) => ({ tab: was?.tab ?? 'today', open }));
   };
   const demandsShown = !!demandsPage && !teammatesShown && !roomShown && !settingsOpen && !teamShown && !focused && !focusedRepeat && search === null;
@@ -4203,10 +4202,10 @@ export default function App() {
   const openPulls = () => {
     roomsUi.leave(); teammatesUi.leave(); setChatsPlace(null); setTeamOpen(false); setOpenCard(null); setSettingsOpen(false); setSettingsPane(null); setHomeOpen(false);
     closeSearch(); setFocused(null); setFocusedRepeat(null); setFilesPage(null); setDemandsPage(null);
-    setPullsPage(true);
+    setPullsPage((was) => ({ tab: was?.tab ?? null }));
     loadPulls();
   };
-  const pullsShown = pullsPage && !teammatesShown && !roomShown && !settingsOpen && !teamShown && !focused && !focusedRepeat && search === null;
+  const pullsShown = !!pullsPage && !teammatesShown && !roomShown && !settingsOpen && !teamShown && !focused && !focusedRepeat && search === null;
   const demandOpen = demandsShown && demandsPage?.open ? demandRowsNow.find((r) => demandKey(r.demand) === demandsPage.open) ?? null : null;
   const changeDemand = (row: { demand: DemandRecord }, patch: Parameters<typeof api.setDemand>[0]['patch']) => {
     void api.setDemand({ product: row.demand.product, id: row.demand.id, patch }).then(loadDemands).catch((e: Error) => showToast(e.message));
@@ -4222,7 +4221,7 @@ export default function App() {
   // in one list, and the sidebar's row opens the chat you had open last.
   const openChatsPlace = (key: string) => {
     // MERCURY: also clear PRs when opening a Chats place.
-    roomsUi.leave(); teammatesUi.leave(); setChatsDirect(null); setFilesPage(null); setDemandsPage(null); setPullsPage(false); setTeamOpen(false);
+    roomsUi.leave(); teammatesUi.leave(); setChatsDirect(null); setFilesPage(null); setDemandsPage(null); setPullsPage(null); setTeamOpen(false);
     setSettingsOpen(false); setSettingsPane(null); closeSearch(); setFocused(null); setFocusedRepeat(null); setEvPick(null);
     if (key.startsWith('person:')) {
       const direct = personDirect(key.slice('person:'.length));
@@ -7277,7 +7276,7 @@ export default function App() {
   // Leaving Chats forgets which conversation was open there, or the same row
   // opened from Needs you lands back on the Chats screen with another reply box.
   // MERCURY: also clear PRs when opening an inbox view.
-  const openView = (next: View) => { roomsUi.leave(); setChatsDirect(null); teammatesUi.leave(); setFilesPage(null); setDemandsPage(null); setPullsPage(false); setTeamOpen(false); setOpenCard(null); setSettingsOpen(false); setSettingsPane(null); closeSearch(); setView(next); setFocused(null); setFocusedRepeat(null); setSelected(0); setMultiSel(new Set()); setEvPick(null); setTodayOn(false); setChatsPlace(null); setHomeOpen(false); };
+  const openView = (next: View) => { roomsUi.leave(); setChatsDirect(null); teammatesUi.leave(); setFilesPage(null); setDemandsPage(null); setPullsPage(null); setTeamOpen(false); setOpenCard(null); setSettingsOpen(false); setSettingsPane(null); closeSearch(); setView(next); setFocused(null); setFocusedRepeat(null); setSelected(0); setMultiSel(new Set()); setEvPick(null); setTodayOn(false); setChatsPlace(null); setHomeOpen(false); };
 
   // THE WALKTHROUGH'S WAY BACK, from a page it has no tip on to where its last tip stood.
   const walkElsewhere = settingsOpen || teamShown || filesShown || teammatesShown || roomShown || chatsPlaceShown || search !== null;
@@ -8425,9 +8424,12 @@ export default function App() {
               {skyOnPlace && sky && <InboxSky art={sky.art} />}
               {/* MERCURY: PRs place body, directly before Demands. */}
               {pullsShown ? (
-                <PullsList view={pulls} now={now} items={items} onOpenThread={openItem}
+                <PullsList view={pulls} now={now} items={items}
+                  tab={pullsPage!.tab ?? openingTab(pulls?.rows ?? [])}
+                  onTab={(tab) => setPullsPage({ tab })}
+                  onOpenThread={openItem}
                   onOpenLink={(url) => { window.open(url, '_blank', 'noreferrer'); }}
-                  onMerge={mergePull} onSendBack={sendPullBack} onCheckAgain={refreshPulls}
+                  onMerge={mergePull} onSendBack={sendPullBack}
                   held={mergeHeld} sending={mergeSending} />
               ) : demandsShown ? (demandOpen ? (
                 <DemandPage row={demandOpen}
