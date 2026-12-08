@@ -32,9 +32,9 @@ export const fixturePulls: PrRow[] = [
     },
   },
   {
-    repo: 'acme/onboard',
+    repo: 'acme/control-plane-gitops',
     number: 109,
-    url: 'https://github.com/acme/onboard/pull/109',
+    url: 'https://github.com/acme/control-plane-gitops/pull/109',
     title: 'Tighten invite token expiry to 24 hours',
     createdAt: ago(6 * hour),
     base: 'main',

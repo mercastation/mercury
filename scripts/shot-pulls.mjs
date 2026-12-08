@@ -151,13 +151,17 @@ const measurePlaceJs = `(() => {
   const stMark = stCell ? stCell.querySelector('.th-st') : null;
   const stCs = stCell ? getComputedStyle(stCell) : null;
 
-  // Project / Repository cell (prefer one with .dm-sw if present)
-  const projRow = allRows.find((r) => r.querySelector('.th-cell-proj .dm-sw')) || allRows.find((r) => {
+  // Aside (.th-aside, preferring .th-demand on Inbox)
+  const asideEl = document.querySelector('.th-table .row:not(.th-head) .th-aside.th-demand')
+    || document.querySelector('.th-table .row:not(.th-head) .th-aside');
+  const asideCs = asideEl ? getComputedStyle(asideEl) : null;
+
+  // Project / Repository cell
+  const projRow = allRows.find((r) => {
     const p = r.querySelector('.th-cell-proj');
     return p && p.textContent.trim();
   }) || sampleRow;
   const projCell = projRow ? projRow.querySelector('.th-cell-proj') : null;
-  const swatch = projCell ? projCell.querySelector('.dm-sw') : null;
   const projCs = projCell ? getComputedStyle(projCell) : null;
 
   // Fourth cell (.th-cell-prio, prefer non-urgent so colour is the stock one)
@@ -194,6 +198,7 @@ const measurePlaceJs = `(() => {
       titleTextX: titleTextX(slotRow),
       slot: rectSize(slotEl),
       slotMark: slotMark ? { tag: slotMark.className, ...rectSize(slotMark) } : null,
+      aside: asideCs ? { font: fontOf(asideCs), color: asideCs.color, text: asideEl.textContent.trim() } : null,
     },
     status: {
       mark: rectSize(stMark),
@@ -204,7 +209,6 @@ const measurePlaceJs = `(() => {
     proj: {
       font: projCs ? fontOf(projCs) : null,
       color: projCs ? projCs.color : null,
-      swatch: rectSize(swatch),
       text: projCell ? projCell.textContent.trim() : null,
     },
     prio: {
@@ -303,6 +307,31 @@ try {
   await restPointer();
   await capture(path.join(outDir, 'prs-v2.png'));
   const prs = await evaluate(measurePlaceJs);
+  const longRepoCheck = await evaluate(`(() => {
+    const r2 = (n) => Math.round(n * 100) / 100;
+    const row = document.querySelector('.row[data-pr="acme/control-plane-gitops#109"]');
+    if (!row) return null;
+    const cell = row.querySelector('.th-cell-proj');
+    const name = cell?.querySelector('.th-proj-name');
+    const num = cell?.querySelector('a.pr-num');
+    const nameCs = name ? getComputedStyle(name) : null;
+    const numCs = num ? getComputedStyle(num) : null;
+    return {
+      cellText: cell?.textContent?.trim() ?? null,
+      cellWidth: cell ? r2(cell.getBoundingClientRect().width) : null,
+      nameText: name?.textContent?.trim() ?? null,
+      nameTitle: name?.getAttribute('title') ?? null,
+      nameClientWidth: name ? name.clientWidth : null,
+      nameScrollWidth: name ? name.scrollWidth : null,
+      nameEllipsized: name ? name.scrollWidth > name.clientWidth && nameCs?.textOverflow === 'ellipsis' : false,
+      numText: num?.textContent?.trim() ?? null,
+      numTitle: num?.getAttribute('title') ?? null,
+      numClientWidth: num ? num.clientWidth : null,
+      numScrollWidth: num ? num.scrollWidth : null,
+      numWhole: num ? num.scrollWidth <= num.clientWidth : false,
+      numColor: numCs?.color ?? null,
+    };
+  })()`);
 
   // 4. PRs Blocked tab & Drafts tab
   await clickPullTab('Blocked');
@@ -373,10 +402,10 @@ try {
     statusText: document.querySelector('.row[data-pr="acme/kestrel#418"] .th-cell-state')?.textContent?.trim() ?? null,
   })`);
 
-  // Step 4 check: pressing #N does NOT open the thread (opens link via window.open)
+  // Step 4 check: pressing #N in the repository cell does NOT open the thread (opens link via window.open)
   await evaluate(`(() => { window.__OPENED_URLS__ = []; window.open = (u) => { window.__OPENED_URLS__.push(u); return null; }; })()`);
   const numLinkPt = await evaluate(`(() => {
-    const a = document.querySelector('.row[data-pr="acme/kestrel#418"] a.pr-num');
+    const a = document.querySelector('.row[data-pr="acme/kestrel#418"] .th-cell-proj a.pr-num');
     const r = a.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   })()`);
@@ -470,6 +499,7 @@ try {
       inbox,
       demands,
       prs,
+      longRepo: longRepoCheck,
       hoverAction: { inbox: inboxAct, prs: prsAct },
     },
     interactions: {

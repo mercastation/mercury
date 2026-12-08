@@ -1,7 +1,9 @@
-/* Minimal additions for the PRs place over threads/pages.css and demands/demands.css.
-   Tabs, table grid, face slot, second line, status marks, why card, project
-   swatch, hover action, and empty state all come from the stock classes. */
+/* Minimal additions for the PRs place over threads/pages.css.
+   Tabs, table grid, face slot, title aside, status marks, why card,
+   repository name/number truncation (.th-proj-name / .th-proj-more),
+   hover action, and empty state all come from pages.css. */
 
-/* The #N aside is a GitHub link rather than plain text: drop the default anchor underline. */
-.pr-num { text-decoration: none; }
+/* The #N address in .th-cell-proj is a GitHub link rather than plain text:
+   inherit the cell's ink instead of browser link blue and drop the underline. */
+.pr-num { color: inherit; text-decoration: none; }
 .pr-num:hover { color: var(--text-dim); }

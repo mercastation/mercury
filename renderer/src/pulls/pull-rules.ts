@@ -61,7 +61,7 @@ export function statusOf(row: PrRow): PullStatus {
     case 'conflict': return { mark: 'held', word: 'Conflict', why };
     case 'checks': return { mark: 'held', word: 'Checks failing', why };
     case 'behind': return { mark: 'held', word: 'Behind', why };
-    case 'review': return { mark: 'queued', word: 'In review', why };
+    case 'review': return { mark: 'queued', word: 'Needs review', why };
     case 'rules': return { mark: 'queued', word: 'Blocked', why };
     case 'pending': return { mark: 'running', word: 'Checks running', why };
     default: return { mark: 'queued', word: 'Blocked', why };
@@ -87,9 +87,9 @@ export function actionOf(row: PrRow): PrRowAction {
 export function troubleWords(trouble: PullRequestsView['trouble']): string | null {
   switch (trouble) {
     case 'no-gh':
-      return "GitHub's gh tool isn't installed";
+      return "Install GitHub's gh tool to see pull requests";
     case 'signed-out':
-      return 'gh is signed out';
+      return 'Sign in to gh to see pull requests';
     case 'offline':
       return null;
     default:

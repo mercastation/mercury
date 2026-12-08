@@ -89,39 +89,43 @@ describe('PullsList tabs and active-tab filtering', () => {
 describe('PullsList Inbox row anatomy', () => {
   const view: PullRequestsView = { rows: fixturePulls, at: fixturePullsNow, asking: false };
 
-  it('draws slot mark, title, #N aside, th-line, swatch, short repo, base branch, and hover action for a linked row', () => {
+  it('draws slot mark, title, thread aside, status mark, repo name + #N link, base branch, and hover action for a linked row', () => {
     const html = renderPulls(view, 'ready');
     const row = rowChunk(html, 'acme/kestrel#418');
-    expect(row).toContain('class="row-main th-grid has-line"');
+    expect(row).toContain('class="row-main th-grid"');
+    expect(row).not.toContain('has-line');
+    expect(row).not.toContain('th-line');
     expect(row).toMatch(/<span class="th-slot"><span class="harness-mark [^"]+"/);
+    expect(row).toContain('<div class="th-cell-title subject with-aside">');
     expect(row).toContain('<span class="th-title-text">Move annual pricing toggle above the fold</span>');
-    expect(row).toContain('<span class="th-aside-box"><a class="th-aside pr-num" href="https://github.com/acme/kestrel/pull/418"');
-    expect(row).toContain('>#418</a></span>');
-    expect(row).toContain('<div class="th-line">Pricing page: annual toggle default on or off?</div>');
+    expect(row).toContain('<span class="th-aside-box"><span class="th-aside">Pricing page: annual toggle default on or off?</span></span>');
     expect(row).not.toContain('pr-thread-btn');
     expect(row).toContain('<div class="th-cell-state th-col-state"><span class="th-st s-need" aria-hidden="true"></span>Ready</div>');
-    expect(row).toMatch(/<div class="th-cell-proj th-col-proj" title="acme\/kestrel"><i class="dm-sw" style="background:[^"]+" aria-hidden="true"><\/i>kestrel<\/div>/);
+    expect(row).toContain('<div class="th-cell-proj th-col-proj"><span class="th-proj-name" title="acme/kestrel">kestrel</span><a class="th-proj-more pr-num" href="https://github.com/acme/kestrel/pull/418" target="_blank" rel="noreferrer" title="Open on GitHub">#418</a></div>');
+    expect(row).not.toContain('dm-sw');
     expect(row).toContain('<div class="th-cell-prio th-col-prio">main</div>');
     expect(row).toContain('<div class="th-cell-when num has-act"><span class="th-when">');
     expect(row).toContain('<button type="button" class="th-row-act">Merge</button></div>');
   });
 
-  it('draws an empty slot and no th-line for a row with no thread', () => {
+  it('draws an empty slot and no aside for a row with no thread', () => {
     const html = renderPulls(view, 'ready');
-    const row = rowChunk(html, 'acme/onboard#109');
+    const row = rowChunk(html, 'acme/control-plane-gitops#109');
     expect(row).toContain('class="row-main th-grid"');
     expect(row).not.toContain('has-line');
     expect(row).not.toContain('th-line');
+    expect(row).not.toContain('with-aside');
+    expect(row).not.toContain('th-aside');
     expect(row).toContain('<span class="th-slot"></span>');
-    expect(row).toContain('<div class="th-cell-proj th-col-proj" title="acme/onboard">onboard</div>');
+    expect(row).toContain('<div class="th-cell-proj th-col-proj"><span class="th-proj-name" title="acme/control-plane-gitops">control-plane-gitops</span><a class="th-proj-more pr-num" href="https://github.com/acme/control-plane-gitops/pull/109" target="_blank" rel="noreferrer" title="Open on GitHub">#109</a></div>');
     expect(row).not.toContain('dm-sw');
   });
 
-  it('draws an empty slot while keeping th-line when a row thread is not in items', () => {
+  it('draws an empty slot while keeping the thread name in th-aside when a row thread is not in items', () => {
     const html = renderPulls({ rows: [fixturePulls[0]], at: fixturePullsNow, asking: false }, 'ready', { items: [] });
     const row = rowChunk(html, 'acme/kestrel#418');
     expect(row).toContain('<span class="th-slot"></span>');
-    expect(row).toContain('<div class="th-line">Pricing page: annual toggle default on or off?</div>');
+    expect(row).toContain('<span class="th-aside-box"><span class="th-aside">Pricing page: annual toggle default on or off?</span></span>');
   });
 
   it('draws status mark, word, why card, and base branch on blocked and draft rows', () => {
@@ -138,7 +142,7 @@ describe('PullsList Inbox row anatomy', () => {
     expect(failing).toContain('<span>unit-tests failing</span>');
 
     const review = rowChunk(blockedHtml, 'acme/thicket#73');
-    expect(review).toContain('<span class="th-st s-queued" aria-hidden="true"></span>In review');
+    expect(review).toContain('<span class="th-st s-queued" aria-hidden="true"></span>Needs review');
     expect(review).toContain('<span>Waiting on review</span>');
     expect(review).not.toContain('has-act');
     expect(review).not.toContain('th-row-act');
@@ -188,11 +192,11 @@ describe('PullsList empty, loading, and trouble states', () => {
 
     const noGh = renderPulls({ rows: [], at: 1, asking: false, trouble: 'no-gh' }, 'ready');
     expect(noGh.indexOf('class="row th-head"')).toBeGreaterThan(-1);
-    expect(noGh).toContain('<div class="th-empty"><span>GitHub&#x27;s gh tool isn&#x27;t installed</span></div>');
+    expect(noGh).toContain('<div class="th-empty"><span>Install GitHub&#x27;s gh tool to see pull requests</span></div>');
     expect(noGh).not.toContain('Install gh');
 
     const signedOut = renderPulls({ rows: [], at: 1, asking: false, trouble: 'signed-out' }, 'ready');
-    expect(signedOut).toContain('<div class="th-empty"><span>gh is signed out</span></div>');
+    expect(signedOut).toContain('<div class="th-empty"><span>Sign in to gh to see pull requests</span></div>');
 
     const offline = renderPulls({ rows: fixturePulls, at: fixturePullsNow, asking: false, trouble: 'offline' }, 'ready');
     expect(offline).toContain('Move annual pricing toggle above the fold');
@@ -205,8 +209,8 @@ describe('PRs source hygiene and App.tsx clearing', () => {
   const pullsCssSource = readFileSync(new URL('../renderer/src/pulls/pulls.css', import.meta.url), 'utf8');
   const appSource = readFileSync(new URL('../renderer/src/App.tsx', import.meta.url), 'utf8');
 
-  it('has no Check again, th-section, or pr-table in PullsPlace.tsx or pulls.css', () => {
-    for (const forbidden of ['Check again', 'th-section', 'pr-table']) {
+  it('has no Check again, th-section, pr-table, th-line, has-line, or dm-sw in PullsPlace.tsx or pulls.css', () => {
+    for (const forbidden of ['Check again', 'th-section', 'pr-table', 'th-line', 'has-line', 'dm-sw']) {
       expect(pullsPlaceSource, `PullsPlace.tsx should not contain ${forbidden}`).not.toContain(forbidden);
       expect(pullsCssSource, `pulls.css should not contain ${forbidden}`).not.toContain(forbidden);
     }

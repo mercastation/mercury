@@ -1,14 +1,12 @@
 // The PRs place: open pull requests under Ready, Blocked, and Drafts tabs,
-// drawn with the Inbox's own table, row anatomy, status marks, and hover action
-// (threads/pages.css) plus the Demands project swatch (demands/demands.css).
+// drawn as single-line rows with the Inbox's own table, face slot, title aside,
+// status marks, project truncation classes, and hover action (threads/pages.css).
 import { useContext, useMemo, type KeyboardEvent } from 'react';
 import type { PrRow, PullRequestsView } from '../../../shared/pull-requests.mts';
 import { HarnessMark } from '../components/EngineLogos';
 import { FleetContext, harnessOn } from '../fleet';
-import { projectSwatch } from '../threads/composer-rules';
 import { updatedWords } from '../threads/page-rules';
 import '../threads/pages.css';
-import '../demands/demands.css';
 import './pulls.css';
 import {
   PULL_TABS,
@@ -95,6 +93,8 @@ function PullLine({ row, now, linked, held, sending, onOpenThread, onOpenLink, o
       )
       : null;
 
+  const aside = row.thread?.title;
+
   return <div
     className="row hovers"
     role="button"
@@ -104,21 +104,15 @@ function PullLine({ row, now, linked, held, sending, onOpenThread, onOpenLink, o
     onKeyDown={onEnter(openRow)}
   >
     <span className="mark" aria-hidden="true" />
-    <div className={`row-main th-grid${row.thread ? ' has-line' : ''}`}>
-      <div className="th-cell-title subject with-aside">
+    <div className="row-main th-grid">
+      <div className={`th-cell-title subject${aside ? ' with-aside' : ''}`}>
         <span className="th-slot">{linked ? <HarnessMark engine={harnessOn(linked, fleet)} /> : null}</span>
-        <span className="th-title-text">{row.title}</span>
-        <span className="th-aside-box">
-          <a
-            className="th-aside pr-num"
-            href={row.url}
-            target="_blank"
-            rel="noreferrer"
-            onClick={(e) => { e.preventDefault(); e.stopPropagation(); onOpenLink(row.url); }}
-          >
-            #{row.number}
-          </a>
-        </span>
+        {aside ? (
+          <>
+            <span className="th-title-text">{row.title}</span>
+            <span className="th-aside-box"><span className="th-aside">{aside}</span></span>
+          </>
+        ) : row.title}
       </div>
       <div className={`th-cell-state th-col-state${status.why ? ' has-card' : ''}`}>
         <span className={`th-st s-${status.mark}`} aria-hidden="true" />
@@ -130,12 +124,18 @@ function PullLine({ row, now, linked, held, sending, onOpenThread, onOpenLink, o
           </span>
         )}
       </div>
-      {row.thread && <div className="th-line">{row.thread.title}</div>}
-      <div className="th-cell-proj th-col-proj" title={row.repo}>
-        {row.thread?.product && (
-          <i className="dm-sw" style={{ background: projectSwatch(row.thread.product) }} aria-hidden="true" />
-        )}
-        {repoName(row.repo)}
+      <div className="th-cell-proj th-col-proj">
+        <span className="th-proj-name" title={row.repo}>{repoName(row.repo)}</span>
+        <a
+          className="th-proj-more pr-num"
+          href={row.url}
+          target="_blank"
+          rel="noreferrer"
+          title="Open on GitHub"
+          onClick={(e) => { e.preventDefault(); e.stopPropagation(); onOpenLink(row.url); }}
+        >
+          #{row.number}
+        </a>
       </div>
       <div className="th-cell-prio th-col-prio">{row.base}</div>
       <div className={`th-cell-when num${button ? ' has-act' : ''}`}>

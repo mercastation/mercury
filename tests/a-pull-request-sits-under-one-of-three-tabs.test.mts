@@ -143,7 +143,7 @@ describe('statusOf', () => {
     });
     expect(statusOf(makeRow({ group: 'blocked', why: ['review'], canMerge: false }))).toEqual({
       mark: 'queued',
-      word: 'In review',
+      word: 'Needs review',
       why: 'Waiting on review',
     });
     expect(statusOf(makeRow({ group: 'blocked', why: ['rules'], canMerge: false }))).toEqual({
@@ -208,8 +208,8 @@ describe('actionOf', () => {
 
 describe('troubleWords', () => {
   it('returns plain words for missing or signed-out gh, and null for offline or healthy', () => {
-    expect(troubleWords('no-gh')).toBe("GitHub's gh tool isn't installed");
-    expect(troubleWords('signed-out')).toBe('gh is signed out');
+    expect(troubleWords('no-gh')).toBe("Install GitHub's gh tool to see pull requests");
+    expect(troubleWords('signed-out')).toBe('Sign in to gh to see pull requests');
     expect(troubleWords('offline')).toBeNull();
     expect(troubleWords(undefined)).toBeNull();
   });

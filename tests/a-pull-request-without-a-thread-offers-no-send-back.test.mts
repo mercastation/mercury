@@ -54,7 +54,7 @@ describe('row hover action buttons in PullsList', () => {
     expect(readyWithThread).toContain('<button type="button" class="th-row-act">Merge</button></div>');
     expect(readyWithThread).not.toContain('Send back');
 
-    const readyNoThread = rowChunk(readyHtml, 'acme/onboard#109');
+    const readyNoThread = rowChunk(readyHtml, 'acme/control-plane-gitops#109');
     expect(readyNoThread).toContain('<div class="th-cell-when num has-act"><span class="th-when">');
     expect(readyNoThread).toContain('<button type="button" class="th-row-act">Merge</button></div>');
   });
