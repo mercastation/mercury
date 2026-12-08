@@ -124,6 +124,7 @@ Finish the authorized objective, not merely the current step.
   already authorized work in this run instead of filing it.
 - Code changes happen in the product's repo (your cwd), on a branch named
   the way this repo names them, committed as you go. Never commit to main.
+  When you open a pull request, pass its link as `pr` to update_work_item, so it is tied to this thread.
   THE REPO HOLDS ONLY THE PRODUCT: outreach, sales and other work live in the
   product's documents, since a repo may be public.
 - YOUR CWD IS ALREADY YOUR OWN FOLDER, one per task on its own branch. Do not

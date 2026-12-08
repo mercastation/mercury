@@ -42,6 +42,11 @@ import { askToBringBack } from '../main/files-come-back.mts';
 // for the thing it was writing to.
 import { Name, possessive } from '../shared/product-name.mjs';
 import { EFFORT_WORDS, MODEL_WORDS, effortWord, modelWord } from '../shared/model-words.mts';
+// MERCURY: agent-reported pull request links (shared/pull-requests.mts, main/pull-requests-disk.mts).
+import { foldLinks, parsePrUrl, prKey } from '../shared/pull-requests.mts';
+import { appendPrLink, readPrLinks } from '../main/pull-requests-disk.mts';
+import { listProjects } from '../main/store/project.mts';
+import { readWorkItem } from '../main/store/work-items.mts';
 
 // The model and effort an agent wrote, in the words a run starts with.
 function runWords(fields: { model?: string; effort?: string }) {
@@ -359,11 +364,45 @@ export function buildTools({ holder, ownItem: givenItem, ownProduct = process.en
         blocks: z.array(z.string()).optional().describe('ids of threads that wait on this one'),
         model: z.string().max(80).optional().describe(MODEL_WORDS),
         effort: z.string().optional().describe(EFFORT_WORDS),
+        // MERCURY: let the worker tie a GitHub PR it opened directly to this thread.
+        pr: z.string().optional().describe('the link of a pull request this thread opened or is working on; pass it once, when the pull request exists'),
       },
-      run: async ({ id, ...patch }: { id: string } & AgentPatch & { model?: string; effort?: string; blockedBy?: string[] }) => {
+      run: async ({ id, pr, ...patch }: { id: string; pr?: string } & AgentPatch & { model?: string; effort?: string; blockedBy?: string[] }) => {
         runWords(patch);
+        // MERCURY: validate PR links up front (same throw -> guard pattern as runWords) and record into pull-requests.jsonl.
+        const parsedPr = pr === undefined ? null : parsePrUrl(pr);
+        if (pr !== undefined && !parsedPr) {
+          throw new Error('pr must be a github.com pull request link such as https://github.com/owner/repo/pull/123');
+        }
         if (patch.blockedBy) patch.blockedBy = waitsNamed(patch.blockedBy);
-        return json(noteToAnotherThread(id, patch, { ownItem, mine: claims.knows(id) }) ?? await claims.update(id, patch));
+        const out = noteToAnotherThread(id, patch, { ownItem, mine: claims.knows(id) }) ?? await claims.update(id, patch);
+        if (parsedPr) {
+          const project = listProjects().find((p) => {
+            try { return !!readWorkItem(p.dir, id); } catch { return false; }
+          });
+          if (project) {
+            const existing = foldLinks(readPrLinks(project.dir)).get(prKey(parsedPr.repo, parsedPr.number));
+            const alreadyTied = existing !== undefined
+              && existing.mergedAt === undefined
+              && existing.closedAt === undefined
+              && existing.product === project.id
+              && existing.thread === id
+              && existing.source === 'agent';
+            if (!alreadyTied) {
+              appendPrLink(project.dir, {
+                repo: parsedPr.repo,
+                number: parsedPr.number,
+                url: parsedPr.url,
+                product: project.id,
+                thread: id,
+                source: 'agent',
+                at: Date.now(),
+              });
+            }
+          }
+          if (out && typeof out === 'object') return json({ ...out, pr: parsedPr.url });
+        }
+        return json(out);
       },
     },
     {
