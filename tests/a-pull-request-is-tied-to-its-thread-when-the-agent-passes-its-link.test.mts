@@ -10,6 +10,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPrLinks } from '../main/pull-requests-disk.mts';
+import { foldLinks, prKey } from '../shared/pull-requests.mts';
+import { Store } from '../main/store.mts';
 
 const REPO = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const BRIEF_SENTENCE = 'When you open a pull request, pass its link as `pr` to update_work_item, so it is tied to this thread.';
@@ -137,6 +139,59 @@ describe('update_work_item pr parameter', () => {
       id: row.id,
       note: 'Still saved the note.',
       prIgnored: 'could not be saved',
+    });
+  });
+
+  it('delivers prIgnored even when the update answer is not a plain object', async () => {
+    const row = work.createItem(product.id, { title: 'Primitive answer' }, { source: 'founder' });
+    const { buildTools } = await import('../mcp/tools.mts');
+    const b = buildTools({ holder: `test-${Math.random()}`, ownItem: row.id });
+    built.push(b);
+    b.claims.update = (async () => 'updated') as typeof b.claims.update;
+    const tool = b.tools.find((t) => t.name === 'update_work_item')!;
+
+    const res = await tool.run({ id: row.id, note: 'Hi', pr: 'not-a-pr-url' });
+    expect(res.isError).toBeUndefined();
+    expect(JSON.parse(res.content[0].text)).toEqual({
+      result: 'updated',
+      prIgnored: 'not a github.com pull request link',
+    });
+  });
+
+  it('writes the folder slug and lands in the exact folder Store.productDir reads even if project.id differs', async () => {
+    const home = (await import('../main/store/home.mts')).appHome();
+    const accountRoot = path.join(home, 'accounts', 'acct-pr-tool');
+    const folderSlug = `drifted-folder-${Math.random().toString(36).slice(2, 8)}`;
+    const driftedDir = path.join(accountRoot, folderSlug);
+    fs.mkdirSync(driftedDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(driftedDir, 'project.json'),
+      JSON.stringify({ schemaVersion: 1, id: 'different-project-id', name: 'Drifted Shop' }),
+    );
+    const { createWorkItem } = await import('../main/store/work-items.mts');
+    const row = createWorkItem(driftedDir, { title: 'Drifted thread' }, { source: 'founder' });
+
+    const runUpdate = await makeUpdater(row.id);
+    const res = await runUpdate({
+      id: row.id,
+      note: 'Opened drifted PR.',
+      pr: 'https://github.com/acme/drifted/pull/88',
+    });
+    expect(res.isError).toBeUndefined();
+
+    const store = await new Store({ storeRoot: home, accountId: 'acct-pr-tool', accountRoot, products: [] }).init();
+    const found = store.listProducts().find((p) => p.slug === folderSlug);
+    expect(found).toBeDefined();
+    expect(store.productDir(found!.slug)).toBe(driftedDir);
+
+    const folded = foldLinks(readPrLinks(store.productDir(found!.slug)));
+    expect(folded.get(prKey('acme/drifted', 88))).toMatchObject({
+      repo: 'acme/drifted',
+      number: 88,
+      url: 'https://github.com/acme/drifted/pull/88',
+      product: found!.slug,
+      thread: row.id,
+      source: 'agent',
     });
   });
 });

@@ -283,7 +283,7 @@ export class PullRequests {
     this.timer = setTimeout(() => {
       this.timer = null;
       if (this.stopped) return;
-      void this.refresh({ force: true }).catch((err: unknown) => {
+      void this.refresh().catch((err: unknown) => {
         this.log.warn(`pull-requests: refresh failed: ${err instanceof Error ? err.message : String(err)}`);
       });
     }, START_DELAY_MS);
@@ -304,6 +304,7 @@ export class PullRequests {
     if (!opts?.force && this.currentView.at > 0 && this.now() - this.currentView.at < FRESH_MS) {
       return Promise.resolve(this.view());
     }
+    if (opts?.force) this.unreadable.clear();
 
     this.currentView = { ...this.currentView, asking: true };
     this.emit();
@@ -360,9 +361,12 @@ export class PullRequests {
   }
 
   /** Re-checks readiness, merges at the observed head commit, and ships/closes the linked thread. */
-  async merge(key: { repo: string; number: number; headOid?: string }): Promise<PrActionResult> {
+  async merge(key: { repo: string; number: number; headOid: string }): Promise<PrActionResult> {
     if (!VALID_REPO.test(key.repo) || !Number.isInteger(key.number) || key.number <= 0) {
       return { ok: false, said: 'Not a pull request.' };
+    }
+    if (typeof key.headOid !== 'string' || !key.headOid.trim()) {
+      return { ok: false, said: 'It changed since you looked. Check it again.' };
     }
     const k = prKey(key.repo, key.number);
     if (this.merging.has(k)) {
@@ -390,7 +394,7 @@ export class PullRequests {
       if (!live.headOid) {
         return { ok: false, said: 'GitHub did not say which commit this is. Try again.' };
       }
-      if (key.headOid !== undefined && key.headOid !== live.headOid) {
+      if (key.headOid !== live.headOid) {
         return { ok: false, said: 'It changed since you looked. Check it again.' };
       }
       const { group, why } = sortOf(live);
@@ -461,6 +465,9 @@ export class PullRequests {
     if (!existing) {
       return { ok: false, said: 'There is no thread to send this to.' };
     }
+    if (!this.store.answerItem) {
+      return { ok: false, said: 'This thread cannot take a reply.' };
+    }
 
     this.sendingBack.add(k);
     try {
@@ -494,8 +501,13 @@ export class PullRequests {
       const head = freshLive.head || this.linkOf(key.repo, key.number)?.head || '';
       const lang = languageOf([existing.title, existing.body].filter(Boolean).join('\n'));
       const words = sendBackWords(freshRow, head, lang);
-      // Mirror main/ipc.mts zero:answer: answerItem with status 'open' reopens even a done thread, then wake starts the turn.
-      this.store.answerItem?.(row.thread.product, row.thread.id, { answer: words, typed: words, status: 'open' });
+      try {
+        // Mirror main/ipc.mts zero:answer: answerItem with status 'open' reopens even a done thread, then wake starts the turn.
+        await this.store.answerItem(row.thread.product, row.thread.id, { answer: words, typed: words, status: 'open' });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { ok: false, said: msg || 'Could not post the reply.' };
+      }
       this.sentBack.set(k, { headOid: freshLive.headOid, at: this.now() });
       this.live.set(k, freshLive);
       this.markSentBack(k);
@@ -776,7 +788,7 @@ export class PullRequests {
     this.timer = setTimeout(() => {
       this.timer = null;
       if (this.stopped) return;
-      void this.refresh({ force: true }).catch((err: unknown) => {
+      void this.refresh().catch((err: unknown) => {
         this.log.warn(`pull-requests: refresh failed: ${err instanceof Error ? err.message : String(err)}`);
       });
     }, delay);

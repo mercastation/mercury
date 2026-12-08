@@ -206,40 +206,88 @@ describe('trouble states, 30 s freshness and single-flight refresh', () => {
     });
 
     // First refresh succeeds despite throwing changed(), and warns once for unreadable #99.
-    const v1 = await watcher.refresh({ force: true });
+    const v1 = await watcher.refresh();
     expect(v1.asking).toBe(false);
     expect(v1.rows.map((r) => r.number)).toEqual([5]);
     expect(viewCalls).toBe(1);
     expect(warnings.filter((w) => w.includes('acme/secret#99'))).toHaveLength(1);
 
-    // 5 minutes later (within 10 min backoff): #99 is not asked again.
+    // 5 minutes later (within 10 min backoff): #99 is not asked again by a normal refresh.
     clock += 5 * 60_000;
-    await watcher.refresh({ force: true });
+    await watcher.refresh();
     expect(viewCalls).toBe(1);
 
     // At 10 minutes: retried once, still fails -> backs off to 20 min, still only 1 warning.
     clock += 5 * 60_000;
-    await watcher.refresh({ force: true });
+    await watcher.refresh();
     expect(viewCalls).toBe(2);
     expect(warnings.filter((w) => w.includes('acme/secret#99'))).toHaveLength(1);
 
-    // 15 minutes later (inside 20 min backoff): skipped.
-    clock += 15 * 60_000;
-    await watcher.refresh({ force: true });
+    // 5 minutes later (inside 20 min backoff): normal refresh skips #99,
+    // but a forced refresh from the window clears the back-off and retries immediately.
+    clock += 5 * 60_000;
+    await watcher.refresh();
     expect(viewCalls).toBe(2);
 
-    // 5 minutes later (at 20 min): readable now -> succeeds and clears backoff.
-    clock += 5 * 60_000;
     readable = true;
-    const vRecovered = await watcher.refresh({ force: true });
+    const vForced = await watcher.refresh({ force: true });
     expect(viewCalls).toBe(3);
-    expect(vRecovered.rows.map((r) => r.number).sort((a, b) => a - b)).toEqual([5, 99]);
+    expect(vForced.rows.map((r) => r.number).sort((a, b) => a - b)).toEqual([5, 99]);
 
     // A throw inside runRefresh still ends with asking: false and keeps previous rows.
     shouldThrow = true;
     clock += 60_000;
-    const vThrown = await watcher.refresh({ force: true });
+    const vThrown = await watcher.refresh();
     expect(vThrown.asking).toBe(false);
     expect(vThrown.rows.map((r) => r.number).sort((a, b) => a - b)).toEqual([5, 99]);
+  });
+
+  it('keeps rows without backing off when a network blip hits TLS/i/o timeout or gh timed out', async () => {
+    let clock = T0;
+    let blip: string | null = null;
+    const gh: RunGh = async (args) => {
+      if (args[0] === 'auth' && args[1] === 'status') {
+        return { code: 0, out: JSON.stringify({ hosts: { 'github.com': [{ state: 'success', active: true, login: 'octo' }] } }) };
+      }
+      if (args[0] === 'auth' && args[1] === 'token') return { code: 0, out: 'tok-octo\n' };
+      if (blip) return { code: 1, out: blip };
+      if (args[0] === 'search') {
+        return {
+          code: 0,
+          out: JSON.stringify([{ number: 12, url: 'https://github.com/acme/shop/pull/12', repository: { nameWithOwner: 'acme/shop' } }]),
+        };
+      }
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          code: 0,
+          out: JSON.stringify({
+            number: 12, url: 'https://github.com/acme/shop/pull/12', title: 'Keep me',
+            state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN',
+            statusCheckRollup: [], reviewDecision: 'APPROVED',
+            baseRefName: 'main', headRefName: 'feat/keep', headRefOid: 'oid-12',
+            createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z',
+          }),
+        };
+      }
+      return { code: 1, out: '' };
+    };
+
+    const watcher = new PullRequests({ store: emptyStore(), userDir, repoFolderOf: () => null, gh, git: noGit, now: () => clock });
+    expect((await watcher.refresh()).rows.map((r) => r.number)).toEqual([12]);
+
+    for (const msg of ['net/http: TLS handshake timeout', 'read tcp: i/o timeout', 'gh timed out']) {
+      blip = msg;
+      clock += 60_000;
+      const v = await watcher.refresh();
+      expect(v.trouble).toBe('offline');
+      expect(v.rows.map((r) => r.number)).toEqual([12]);
+    }
+
+    // Immediate next normal refresh after the blip clears reads the PR right away (no 10 min backoff).
+    blip = null;
+    clock += 60_000;
+    const recovered = await watcher.refresh();
+    expect(recovered.trouble).toBeUndefined();
+    expect(recovered.rows.map((r) => r.number)).toEqual([12]);
   });
 });

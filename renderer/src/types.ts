@@ -1997,7 +1997,7 @@ declare global {
       placeInDemand(p: { product: string; thread: string; demand: string | null }): Promise<DemandRecord | null>;
       // MERCURY: PRs place read, merge and send-back channels (main/pull-requests.mts).
       pullRequests?(p?: { refresh?: boolean }): Promise<PullRequestsView>;
-      mergePullRequest?(p: { repo: string; number: number; headOid?: string }): Promise<PrActionResult>;
+      mergePullRequest?(p: { repo: string; number: number; headOid: string }): Promise<PrActionResult>;
       sendPullRequestBack?(p: { repo: string; number: number }): Promise<PrActionResult>;
       pauseSupervisor(paused: boolean): Promise<SupervisorStatus>;
       createProduct(p: { name: string; repoPath?: string | null }): Promise<{ slug: string }>;

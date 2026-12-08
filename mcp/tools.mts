@@ -375,7 +375,11 @@ export function buildTools({ holder, ownItem: givenItem, ownProduct = process.en
         const out = noteToAnotherThread(id, patch, { ownItem, mine: claims.knows(id) }) ?? await claims.update(id, patch);
         // MERCURY: tie a github.com PR link only on this session's own thread, never failing the update.
         if (pr !== undefined) {
-          const reply = (extra: Record<string, string>) => json(out && typeof out === 'object' ? { ...out, ...extra } : out);
+          const reply = (extra: Record<string, string>) => json(
+            out && typeof out === 'object' && !Array.isArray(out)
+              ? { ...out, ...extra }
+              : { result: out, ...extra },
+          );
           if (!isOwn) return reply({ prIgnored: 'a pull request can only be tied to your own thread' });
           const parsedPr = parsePrUrl(pr);
           if (!parsedPr) return reply({ prIgnored: 'not a github.com pull request link' });
@@ -384,11 +388,12 @@ export function buildTools({ holder, ownItem: givenItem, ownProduct = process.en
               try { return !!readWorkItem(p.dir, id); } catch { return false; }
             });
             if (!project) return reply({ prIgnored: 'could not be saved' });
+            const slug = path.basename(project.dir);
             const existing = foldLinks(readPrLinks(project.dir)).get(prKey(parsedPr.repo, parsedPr.number));
             const alreadyTied = existing !== undefined
               && existing.mergedAt === undefined
               && existing.closedAt === undefined
-              && existing.product === project.id
+              && existing.product === slug
               && existing.thread === id
               && existing.source === 'agent';
             if (!alreadyTied) {
@@ -396,7 +401,7 @@ export function buildTools({ holder, ownItem: givenItem, ownProduct = process.en
                 repo: parsedPr.repo,
                 number: parsedPr.number,
                 url: parsedPr.url,
-                product: project.id,
+                product: slug,
                 thread: id,
                 source: 'agent',
                 at: Date.now(),

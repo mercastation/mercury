@@ -146,6 +146,9 @@ describe('recognizing offline errors from gh output', () => {
     expect(looksOffline({ code: 1, out: 'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host' })).toBe(true);
     expect(looksOffline({ code: 1, out: 'Could not resolve host: github.com' })).toBe(true);
     expect(looksOffline({ code: 1, out: 'context deadline exceeded (Client.Timeout exceeded)' })).toBe(true);
+    expect(looksOffline({ code: 1, out: 'net/http: TLS handshake timeout' })).toBe(true);
+    expect(looksOffline({ code: 1, out: 'read tcp 10.0.0.2:54321->140.82.112.6:443: i/o timeout' })).toBe(true);
+    expect(looksOffline({ code: 1, out: 'gh timed out' })).toBe(true);
     expect(looksOffline({ code: 1, out: 'connect ETIMEDOUT 140.82.112.6:443' })).toBe(true);
     expect(looksOffline({ code: 1, out: 'getaddrinfo ENOTFOUND api.github.com' })).toBe(true);
     expect(looksOffline({ code: 1, out: 'read ECONNRESET' })).toBe(true);

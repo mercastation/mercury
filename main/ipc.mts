@@ -1864,13 +1864,13 @@ export function registerIpc<W extends IpcWindow>({ store, supervisor, config, wi
     if (!supervisor?.pullRequests) return { rows: [], at: 0, asking: false };
     return a?.refresh ? supervisor.pullRequests.refresh({ force: true }) : supervisor.pullRequests.opened();
   });
-  ipcMain.handle('zero:pull-request-merge', (_e, a?: { repo: string; number: number; headOid?: string }) => {
+  ipcMain.handle('zero:pull-request-merge', (_e, a?: { repo: string; number: number; headOid: string }) => {
     const key = validPrKey(a);
-    if (!key) return { ok: false, said: 'Not a pull request.' };
+    if (!key || !key.headOid?.trim()) return { ok: false, said: 'Not a pull request.' };
     if (!supervisor?.pullRequests) return { ok: false, said: 'Pull requests are not available.' };
     const row = supervisor.pullRequests.view().rows.find((r) => r.repo.toLowerCase() === key.repo.toLowerCase() && r.number === key.number);
     if (!row || !row.canMerge) return { ok: false, said: 'This pull request is not ready to merge.' };
-    return supervisor.pullRequests.merge(key);
+    return supervisor.pullRequests.merge({ repo: key.repo, number: key.number, headOid: key.headOid });
   });
   ipcMain.handle('zero:pull-request-send-back', (_e, a?: { repo: string; number: number }) => {
     const key = validPrKey(a);

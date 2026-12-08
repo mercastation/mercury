@@ -362,4 +362,72 @@ describe('sending a blocked pull request back to its thread', () => {
     expect(await watcher.sendBack({ repo: 'acme/shop', number: 28 })).toEqual({ ok: true });
     expect(replies).toHaveLength(3);
   });
+
+  it('refuses cleanly without recording cooldown when answerItem is absent or throws', async () => {
+    appendPrLink(productDir, {
+      repo: 'acme/shop', number: 29, url: 'https://github.com/acme/shop/pull/29',
+      product: 'shop', thread: 'w-err', source: 'agent', head: 'feat/err', at: T0 - 5_000,
+    });
+    const items = [
+      { product: 'shop', id: 'w-err', title: 'Fix error', status: 'open', createdAt: T0 - 10_000 },
+    ];
+    let wakes = 0;
+    const gh: RunGh = async (args) => {
+      if (args[0] === 'auth' && args[1] === 'status') {
+        return { code: 0, out: JSON.stringify({ hosts: { 'github.com': [{ state: 'success', active: true, login: 'octo' }] } }) };
+      }
+      if (args[0] === 'auth' && args[1] === 'token') return { code: 0, out: 'tok-octo\n' };
+      if (args[0] === 'search') return { code: 0, out: '[]' };
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          code: 0,
+          out: JSON.stringify({
+            number: 29, url: 'https://github.com/acme/shop/pull/29', title: 'Fix error',
+            state: 'OPEN', isDraft: false, mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY',
+            statusCheckRollup: [], reviewDecision: 'APPROVED',
+            baseRefName: 'main', headRefName: 'feat/err', headRefOid: 'oid-29',
+            createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:05:00Z',
+          }),
+        };
+      }
+      return { code: 1, out: '' };
+    };
+
+    // Absent answerItem: returns refusal and records no cooldown.
+    const store: PrStore = {
+      listProducts: () => [{ slug: 'shop', repoPath: null }],
+      listItems: () => items,
+      productDir: () => productDir,
+      readItem: (slug, id) => items.find((i) => i.product === slug && i.id === id) ?? null,
+    };
+    const watcher = new PullRequests({
+      store, userDir, repoFolderOf: () => null, gh, git: noGit, now: () => T0,
+      wake: () => { wakes += 1; },
+    });
+    await watcher.refresh();
+
+    expect(await watcher.sendBack({ repo: 'acme/shop', number: 29 })).toEqual({
+      ok: false,
+      said: 'This thread cannot take a reply.',
+    });
+    expect(watcher.view().rows[0]?.busy).toBeUndefined();
+    expect(wakes).toBe(0);
+
+    // Throwing answerItem: caught, returns its message, records no cooldown.
+    store.answerItem = () => { throw new Error('disk full'); };
+    expect(await watcher.sendBack({ repo: 'acme/shop', number: 29 })).toEqual({
+      ok: false,
+      said: 'disk full',
+    });
+    expect(watcher.view().rows[0]?.busy).toBeUndefined();
+    expect(wakes).toBe(0);
+
+    // Working answerItem right after (same head, same timestamp) succeeds because no cooldown was recorded.
+    let answered = false;
+    store.answerItem = () => { answered = true; };
+    expect(await watcher.sendBack({ repo: 'acme/shop', number: 29 })).toEqual({ ok: true });
+    expect(answered).toBe(true);
+    expect(watcher.view().rows[0]?.busy).toBe('sent-back');
+    expect(wakes).toBe(1);
+  });
 });

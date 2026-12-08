@@ -31,7 +31,7 @@ const FAILED_CONCLUSIONS = new Set([
 
 const PUSH_PERMISSIONS = new Set(['WRITE', 'MAINTAIN', 'ADMIN']);
 
-const OFFLINE_PATTERN = /error connecting|dial tcp|no such host|could not resolve host|context deadline exceeded|Client\.Timeout|ETIMEDOUT|ENOTFOUND|ECONNRESET|network is unreachable/i;
+const OFFLINE_PATTERN = /error connecting|dial tcp|no such host|could not resolve host|context deadline exceeded|Client\.Timeout|TLS handshake timeout|i\/o timeout|gh timed out|ETIMEDOUT|ENOTFOUND|ECONNRESET|network is unreachable/i;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -64,6 +64,11 @@ function execTool(
           return;
         }
         const combined = `${stdout ?? ''}${stderr ?? ''}`;
+        if (error.killed && error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+          const phrase = `${bin} timed out`;
+          resolve({ code: error.code ?? 1, out: combined.trim() ? `${combined.trim()}\n${phrase}` : phrase });
+          return;
+        }
         resolve({ code: error.code ?? 1, out: combined.trim() ? combined : String(error.message ?? '') });
         return;
       }

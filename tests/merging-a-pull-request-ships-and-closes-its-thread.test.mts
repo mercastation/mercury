@@ -121,7 +121,7 @@ describe('merging a pull request from the PRs place', () => {
     });
     await watcher.refresh();
 
-    const result = await watcher.merge({ repo: 'acme/shop', number: 15 });
+    const result = await watcher.merge({ repo: 'acme/shop', number: 15, headOid: 'head-oid-15' });
     expect(result).toEqual({ ok: true });
     expect(mergeCalls).toEqual([
       ['pr', 'merge', '15', '--repo', 'acme/shop', '--squash', '--match-head-commit', 'head-oid-15'],
@@ -159,7 +159,7 @@ describe('merging a pull request from the PRs place', () => {
     const watcher = new PullRequests({ store, userDir, repoFolderOf: () => null, gh, git: noGit, now: () => T0 });
     await watcher.refresh();
 
-    const result = await watcher.merge({ repo: 'acme/shop', number: 15 });
+    const result = await watcher.merge({ repo: 'acme/shop', number: 15, headOid: 'head-oid-15' });
     expect(result).toEqual({ ok: false, said: 'Head branch was modified. Review and try the merge again.' });
     expect(shippedCalls).toEqual([]);
     expect(watcher.view().rows[0]?.busy).toBeUndefined();
@@ -189,23 +189,23 @@ describe('merging a pull request from the PRs place', () => {
 
     const watcher = new PullRequests({ store, userDir, repoFolderOf: () => null, gh, git: noGit, now: () => T0 });
 
-    expect(await watcher.merge({ repo: 'acme/shop', number: 15 })).toEqual({ ok: false, said: 'It is still a draft.' });
+    expect(await watcher.merge({ repo: 'acme/shop', number: 15, headOid: 'head-oid-15' })).toEqual({ ok: false, said: 'It is still a draft.' });
 
     currentPr = rawPr({ mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' });
-    expect(await watcher.merge({ repo: 'acme/shop', number: 15 })).toEqual({
+    expect(await watcher.merge({ repo: 'acme/shop', number: 15, headOid: 'head-oid-15' })).toEqual({
       ok: false,
       said: 'Not ready to merge: Conflicts with main.',
     });
 
     currentPr = rawPr({ state: 'MERGED' });
-    expect(await watcher.merge({ repo: 'acme/shop', number: 15 })).toEqual({
+    expect(await watcher.merge({ repo: 'acme/shop', number: 15, headOid: 'head-oid-15' })).toEqual({
       ok: false,
       said: 'It is already merged or closed.',
     });
 
     currentPr = rawPr();
     permission = 'READ';
-    expect(await watcher.merge({ repo: 'acme/shop', number: 15 })).toEqual({
+    expect(await watcher.merge({ repo: 'acme/shop', number: 15, headOid: 'head-oid-15' })).toEqual({
       ok: false,
       said: 'This account cannot merge in acme/shop.',
     });
@@ -281,8 +281,8 @@ describe('merging a pull request from the PRs place', () => {
     };
 
     const watcher = new PullRequests({ store, userDir, repoFolderOf: () => null, gh, git: noGit, now: () => T0 });
-    const first = watcher.merge({ repo: 'acme/shop', number: 15 });
-    const second = await watcher.merge({ repo: 'acme/shop', number: 15 });
+    const first = watcher.merge({ repo: 'acme/shop', number: 15, headOid: 'head-oid-15' });
+    const second = await watcher.merge({ repo: 'acme/shop', number: 15, headOid: 'head-oid-15' });
     expect(second).toEqual({ ok: false, said: 'Already merging.' });
 
     releaseMerge();
@@ -329,15 +329,19 @@ describe('merging a pull request from the PRs place', () => {
     const view = await watcher.refresh();
     expect(view.rows[0]?.headOid).toBe('oid-fresh');
 
-    // Changed head since drawn is refused.
+    // Changed or empty headOid from caller is refused.
     expect(await watcher.merge({ repo: 'acme/shop', number: 15, headOid: 'oid-stale' })).toEqual({
+      ok: false,
+      said: 'It changed since you looked. Check it again.',
+    });
+    expect(await watcher.merge({ repo: 'acme/shop', number: 15, headOid: '' })).toEqual({
       ok: false,
       said: 'It changed since you looked. Check it again.',
     });
 
     // Empty headOid from GitHub is refused.
     currentPr = rawPr({ headRefOid: '' });
-    expect(await watcher.merge({ repo: 'acme/shop', number: 15 })).toEqual({
+    expect(await watcher.merge({ repo: 'acme/shop', number: 15, headOid: 'oid-fresh' })).toEqual({
       ok: false,
       said: 'GitHub did not say which commit this is. Try again.',
     });
@@ -369,13 +373,13 @@ describe('merging a pull request from the PRs place', () => {
         group: 'blocked' as const, why: ['conflict' as const], failing: [], canMerge: false, canSendBack: true,
       },
     ];
-    const mergeCalls: Array<{ repo: string; number: number; headOid?: string }> = [];
+    const mergeCalls: Array<{ repo: string; number: number; headOid: string }> = [];
     const sendBackCalls: Array<{ repo: string; number: number }> = [];
     const fakePr = {
       view: () => ({ rows, at: T0, asking: false }),
       opened: async () => ({ rows, at: T0, asking: false }),
       refresh: async () => ({ rows, at: T0, asking: false }),
-      merge: async (key: { repo: string; number: number; headOid?: string }) => { mergeCalls.push(key); return { ok: true }; },
+      merge: async (key: { repo: string; number: number; headOid: string }) => { mergeCalls.push(key); return { ok: true }; },
       sendBack: async (key: { repo: string; number: number }) => { sendBackCalls.push(key); return { ok: true }; },
     };
 
@@ -392,13 +396,16 @@ describe('merging a pull request from the PRs place', () => {
     const sendBackHandler = ipcMain.handlers.get('zero:pull-request-send-back')!;
 
     // Invalid repo rejected.
-    expect(await mergeHandler(null, { repo: 'not a repo', number: 15 })).toEqual({ ok: false, said: 'Not a pull request.' });
-    expect(await mergeHandler(null, { repo: 'acme/shop/extra', number: 15 })).toEqual({ ok: false, said: 'Not a pull request.' });
-    // Non-string headOid rejected.
+    expect(await mergeHandler(null, { repo: 'not a repo', number: 15, headOid: 'oid-15' })).toEqual({ ok: false, said: 'Not a pull request.' });
+    expect(await mergeHandler(null, { repo: 'acme/shop/extra', number: 15, headOid: 'oid-15' })).toEqual({ ok: false, said: 'Not a pull request.' });
+    // Missing, empty, or non-string headOid rejected.
+    expect(await mergeHandler(null, { repo: 'acme/shop', number: 15 })).toEqual({ ok: false, said: 'Not a pull request.' });
+    expect(await mergeHandler(null, { repo: 'acme/shop', number: 15, headOid: '' })).toEqual({ ok: false, said: 'Not a pull request.' });
+    expect(await mergeHandler(null, { repo: 'acme/shop', number: 15, headOid: '   ' })).toEqual({ ok: false, said: 'Not a pull request.' });
     expect(await mergeHandler(null, { repo: 'acme/shop', number: 15, headOid: 123 })).toEqual({ ok: false, said: 'Not a pull request.' });
     // Unshown PR or wrong flag rejected.
-    expect(await mergeHandler(null, { repo: 'acme/shop', number: 99 })).toEqual({ ok: false, said: 'This pull request is not ready to merge.' });
-    expect(await mergeHandler(null, { repo: 'acme/shop', number: 16 })).toEqual({ ok: false, said: 'This pull request is not ready to merge.' });
+    expect(await mergeHandler(null, { repo: 'acme/shop', number: 99, headOid: 'oid-99' })).toEqual({ ok: false, said: 'This pull request is not ready to merge.' });
+    expect(await mergeHandler(null, { repo: 'acme/shop', number: 16, headOid: 'oid-16' })).toEqual({ ok: false, said: 'This pull request is not ready to merge.' });
     expect(await sendBackHandler(null, { repo: 'acme/shop', number: 15 })).toEqual({ ok: false, said: 'This pull request cannot be sent back.' });
     expect(await sendBackHandler(null, { repo: 'acme/shop', number: 99 })).toEqual({ ok: false, said: 'This pull request cannot be sent back.' });
 

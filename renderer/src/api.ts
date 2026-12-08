@@ -1626,7 +1626,7 @@ export const api = {
     return window.zero.pullRequests(p);
   },
 
-  async mergePullRequest(p: { repo: string; number: number; headOid?: string }): Promise<PrActionResult> {
+  async mergePullRequest(p: { repo: string; number: number; headOid: string }): Promise<PrActionResult> {
     if (useFixtures) {
       const idx = fixturePullRows.findIndex((r) => r.repo.toLowerCase() === p.repo.toLowerCase() && r.number === p.number);
       if (idx >= 0) fixturePullRows.splice(idx, 1);
