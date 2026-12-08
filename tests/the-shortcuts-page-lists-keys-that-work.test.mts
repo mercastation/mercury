@@ -91,7 +91,8 @@ const HANDLED = {
   // A screen down or up, on your own thread and on a teammate's.
   'Space': [[focused, 'scrollTheThread(document.querySelector<HTMLElement>(threadPane(focused.id))'], [focused, 'scrollTheThread(document.querySelector<HTMLElement>(threadPane(openCard.threadId))']],
   '⇧Space': [[focused, 'shift: e.shiftKey']],
-  'R': [[focused, "e.key === 'r' || e.key === 'R') { e.preventDefault(); setModal('reply');"], [list, "case 'r': case 'R':"]],
+  // MERCURY: R is also G then R for the PRs place.
+  'R': [[focused, "e.key === 'r' || e.key === 'R') { e.preventDefault(); setModal('reply');"], [list, "case 'r': case 'R':"], [goKeys, "pulls: 'R'"], [app, "else if (page === 'pulls') openPulls();"]],
   // The send chord lives in the two boxes she types in, not on the window.
   '⌘↵': [
     [compose, "if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') send();"],
@@ -347,7 +348,8 @@ describe('the page stays a page and not a wall', () => {
     // 31: the seven Go to pairs, and ⌘\ for the sidebar, which landed beside them.
     // 32: Space to scroll a thread (w-5e1f79a14f), kept on the page by her pick
     // of "Ship it" over "Ship it without the Shortcuts page row".
-    expect(SHORTCUTS.reduce((n, g) => n + g.keys.length, 0)).toBeLessThanOrEqual(32);
+    // MERCURY: 33 with G then R (Go to PRs).
+    expect(SHORTCUTS.reduce((n, g) => n + g.keys.length, 0)).toBeLessThanOrEqual(33);
   });
 
   it('groups by when the keys work, not by which handler runs them', () => {

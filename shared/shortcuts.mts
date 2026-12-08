@@ -254,6 +254,8 @@ export const SHORTCUTS: ShortcutGroup[] = [
       { keys: ['G', 'L'], join: 'then', what: 'Go to Later.' },
       { keys: ['G', 'D'], join: 'then', what: 'Go to Done.' },
       { keys: ['G', 'F'], join: 'then', what: 'Go to Files.' },
+      // MERCURY: G then R opens the PRs place.
+      { keys: ['G', 'R'], join: 'then', what: 'Go to PRs.' },
     ],
   },
 ];

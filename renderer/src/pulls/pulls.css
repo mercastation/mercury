@@ -12,3 +12,9 @@
 
 .th-empty.pr-empty { flex-direction: column; gap: 14px; }
 .pr-offline { padding: 8px var(--row-r, 24px) 4px var(--text-x, 32px); font-size: 12.5px; line-height: 18px; color: var(--text-faint); }
+
+.th-row-act.pr-act-merge { color: var(--text); border-color: var(--line-strong); background: var(--wash); }
+.th-row-act.pr-act-merge:hover { background: var(--wash-strong); }
+.th-row-act:disabled { opacity: .6; cursor: default; }
+.pr-busy .th-row-act { opacity: 1; pointer-events: auto; }
+.pr-busy .th-when { visibility: hidden; }

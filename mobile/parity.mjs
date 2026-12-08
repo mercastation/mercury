@@ -79,6 +79,8 @@ export const PARITY = {
   'palette:view-progress': { phone: P, find: "id: 'progress'" },
   'palette:view-later': { phone: P, find: "id: 'later'" },
   'palette:view-done': { phone: P, find: "id: 'done'" },
+  // MERCURY: PRs place in ⌘K.
+  'palette:view-pulls': { missing: 'the PRs place: merging runs gh on the computer, and the phone has no screen for it yet' },
   'palette:theme-light': { phone: P, find: 'look-${l.id}' },
   'palette:theme-dark': { phone: P, find: 'look-${l.id}' },
   'palette:theme-match': { phone: P, find: 'look-${l.id}' },
@@ -191,4 +193,5 @@ export const PARITY = {
 };
 
 // 26 from 25 once, on 2026-11-09: the skies reached the desktop on main before this check did.
-export const STILL_TO_DO = 24;
+// MERCURY: 25 with palette:view-pulls (the PRs place runs gh on the computer).
+export const STILL_TO_DO = 25;

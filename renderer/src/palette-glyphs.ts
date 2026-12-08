@@ -34,6 +34,8 @@ export const ICONS = {
   home: ['M5 10.4 12 5l7 5.4v8.6a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z', 'M10 20v-4.6a2 2 0 0 1 4 0V20'],
   team: [circle(12, 7.5, 2.5), circle(6, 10, 2), circle(18, 10, 2), 'M8 19c0-2.5 1.8-4.5 4-4.5s4 2 4 4.5', 'M3 18c0-2 1.3-3.5 3-3.5.8 0 1.5.3 2 .8M21 18c0-2-1.3-3.5-3-3.5-.8 0-1.5.3-2 .8'],
   link: ['M10 13.5a4 4 0 0 0 5.66 0l2.5-2.5a4 4 0 0 0-5.66-5.66l-1 1', 'M14 10.5a4 4 0 0 0-5.66 0l-2.5 2.5a4 4 0 0 0 5.66 5.66l1-1'],
+  // MERCURY: PRs place icon on the 24 grid.
+  pulls: [circle(6.5, 6.5, 2.5), circle(6.5, 17.5, 2.5), circle(17.5, 17.5, 2.5), 'M6.5 9v6', 'M17.5 15V9a2.5 2.5 0 0 0-2.5-2.5h-2.5', 'M15 4 12.5 6.5 15 9'],
   file: ['M7 4.5h6.5l4 4V19a.5.5 0 0 1-.5.5H7a.5.5 0 0 1-.5-.5V5a.5.5 0 0 1 .5-.5z', 'M13.5 4.5v4h4'],
   instructions: ['M6 3.5h8l4 4V20H6zM14 3.5V8h4M9 12h6M9 16h6'],
   search: [circle(10.5, 10.5, 6.5), 'M15.5 15.5 20 20'],
@@ -104,6 +106,8 @@ const BY_ID: Record<string, IconName> = {
   'all-threads': 'search',
   'find-by-description': 'ai',
   'view-home': 'home',
+  // MERCURY: Go to PRs row icon.
+  'view-pulls': 'pulls',
   'view-inbox': 'inbox',
   'view-progress': 'progress',
   'view-later': 'later',

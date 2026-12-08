@@ -185,8 +185,8 @@ import { DemandPlacingContext, DemandsContext } from './demands/demands-context'
 import { dayKey } from '../../shared/demands.mts';
 // MERCURY: PRs place component, rules, and types (shared/pull-requests.mts).
 import { PullsList } from './pulls/PullsPlace';
-import { EMPTY_MERGE_HOLD } from './pulls/pull-rules';
-import type { PullRequestsView } from '../../shared/pull-requests.mts';
+import { EMPTY_MERGE_HOLD, MERGE_HOLD_MS, cancelMergeHold, pullRowKey, startMergeHold, type MergeHold } from './pulls/pull-rules';
+import type { PrRow, PullRequestsView } from '../../shared/pull-requests.mts';
 import { UsagePill } from './components/UsagePill';
 import { engineWordFor } from './byline';
 import { lastUsedEngine } from './usage-last-used';
@@ -3827,14 +3827,77 @@ export default function App() {
   const toastShown = useRef(0);
   // What O opens once the toast has gone (opensTheLastToast).
   const lastToast = useRef<LastToast | null>(null);
-  const showToast = useCallback((text: string, goes?: ToastGoes) => {
+  // MERCURY: optional holdMs keeps a held-action toast visible through its full hold window.
+  const showToast = useCallback((text: string, goes?: ToastGoes, holdMs?: number) => {
     toastShown.current += 1;
     setToast({ text, goes });
     if (goes && !goes.warns) lastToast.current = { goes, at: Date.now() };
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), goes ? TOAST_GOES_MS : 2500);
+    toastTimer.current = setTimeout(() => setToast(null), holdMs ?? (goes ? TOAST_GOES_MS : 2500));
   }, []);
   showToastRef.current = showToast;
+  // MERCURY: PRs merge hold (3s local timer, cancelled by Z/Undo before calling GitHub) and send-back action.
+  const [mergeHeld, setMergeHeld] = useState<MergeHold>(EMPTY_MERGE_HOLD);
+  const mergeHoldTimers = useRef<Map<string, { timer: ReturnType<typeof setTimeout>; number: number }>>(new Map());
+  useEffect(() => () => {
+    for (const entry of mergeHoldTimers.current.values()) clearTimeout(entry.timer);
+    mergeHoldTimers.current.clear();
+  }, []);
+  const cancelMerge = useCallback((key?: string): boolean => {
+    const timers = mergeHoldTimers.current;
+    const targetKey = key ?? [...timers.keys()].pop();
+    if (!targetKey) return false;
+    const entry = timers.get(targetKey);
+    if (!entry) return false;
+    clearTimeout(entry.timer);
+    timers.delete(targetKey);
+    setMergeHeld((was) => cancelMergeHold(was, targetKey));
+    showToast(`Cancelled merge of #${entry.number}`);
+    return true;
+  }, [showToast]);
+  const mergePull = useCallback((row: PrRow) => {
+    const key = pullRowKey(row);
+    if (mergeHoldTimers.current.has(key)) return;
+    setMergeHeld((was) => startMergeHold(was, key));
+    showToast(`Merging #${row.number} in 3 seconds${SAYS_UNDO}`, undefined, MERGE_HOLD_MS);
+    const timer = setTimeout(() => {
+      mergeHoldTimers.current.delete(key);
+      void api.mergePullRequest({ repo: row.repo, number: row.number }).then(
+        (res) => {
+          setMergeHeld((was) => cancelMergeHold(was, key));
+          if (res.ok) {
+            const goes = row.thread ? { product: row.thread.product, id: row.thread.id } : undefined;
+            showToast(res.said || `Merged #${row.number}`, goes);
+            loadPulls();
+          } else {
+            showToast(res.said || 'GitHub refused the merge.');
+            api.pullRequests({ refresh: true }).then(setPulls).catch(() => {});
+          }
+        },
+        (err: unknown) => {
+          setMergeHeld((was) => cancelMergeHold(was, key));
+          showToast(err instanceof Error && err.message ? err.message : 'GitHub refused the merge.');
+          api.pullRequests({ refresh: true }).then(setPulls).catch(() => {});
+        },
+      );
+    }, MERGE_HOLD_MS);
+    mergeHoldTimers.current.set(key, { timer, number: row.number });
+  }, [loadPulls, showToast]);
+  const sendPullBack = useCallback((row: PrRow) => {
+    void api.sendPullRequestBack({ repo: row.repo, number: row.number }).then(
+      (res) => {
+        if (res.ok) {
+          const goes = row.thread ? { product: row.thread.product, id: row.thread.id } : undefined;
+          showToast('Sent back to its thread', goes);
+        } else {
+          showToast(res.said || 'Could not send back to its thread.');
+        }
+      },
+      (err: unknown) => {
+        showToast(err instanceof Error && err.message ? err.message : 'Could not send back to its thread.');
+      },
+    );
+  }, [showToast]);
   // Every menu's Pin thread says what it did: from inside a thread the list it moves on is out of sight.
   const pinFromMenu = (id: string, pin: boolean) => {
     pinThread(id, pin, true);
@@ -5914,6 +5977,8 @@ export default function App() {
   }, [refresh, showToast]);
 
   const undo = useCallback(async () => {
+    // MERCURY: cancel a held PR merge before its 3s timer calls GitHub.
+    if (cancelMerge()) return 'done' as const;
     // Inside the grace window: a perfect undo, nothing was ever written.
     const pending = pendingRef.current;
     if (pending) {
@@ -6031,7 +6096,7 @@ export default function App() {
     if (shown.open) { setFocused(shown.open); markSeen(shown.open); }
     else if (shown.compose) { setFocused(null); setModal('compose'); }
     return 'done' as const;
-  }, [undoPlaces, focused, refresh, showToast, markSeen, leaveUndoMarks, letRowGo, selectable]);
+  }, [undoPlaces, focused, refresh, showToast, markSeen, leaveUndoMarks, letRowGo, selectable, cancelMerge]);
 
   // INTO THE ROW THE TOAST IS ABOUT, from a click on it or from O
   // (w-f0bfe32859). One path, so the key can never open something the click
@@ -6095,6 +6160,8 @@ export default function App() {
     else if (page === 'home') { if (homeOn) goHome(); }
     else if (page === 'groups') { if (roomsUi.live) roomsUi.openTab(); }
     else if (page === 'files') openFiles(null);
+    // MERCURY: G then R goes to the PRs place.
+    else if (page === 'pulls') openPulls();
     else if (page === 'teammates') { if (teammatesUi.live) teammatesUi.go('team'); }
   };
   const goToPageNow = useRef(goToPage);
@@ -8340,7 +8407,7 @@ export default function App() {
               {pullsShown ? (
                 <PullsList view={pulls} now={now} items={items} onOpenThread={openItem}
                   onOpenLink={(url) => { window.open(url, '_blank', 'noreferrer'); }}
-                  onMerge={() => {}} onSendBack={() => {}} held={EMPTY_MERGE_HOLD} />
+                  onMerge={mergePull} onSendBack={sendPullBack} held={mergeHeld} />
               ) : demandsShown ? (demandOpen ? (
                 <DemandPage row={demandOpen}
                   onOpenThread={(item) => { setFocused(item); markSeen(item); }}
@@ -9332,6 +9399,7 @@ export default function App() {
           ...(filesForPalette?.projects ?? []).map((p) => ({ id: `project-${p}`, title: `Files in ${p}`, run: () => { setModal(null); openFiles(p); } })),
         ]}
         onHome={homeOn ? () => { setModal(null); goHome(); } : undefined}
+        onPulls={() => { setModal(null); openPulls(); }}
         teammates={teammatesUi.live ? snap?.teammates?.list ?? [] : null}
         onTeammates={(which) => { setModal(null); teammatesUi.go(which); }}
         onPauseTeammate={(id, paused) => { setModal(null); void api.teammates('update', { id, patch: { paused } }).then(() => refresh()); }}

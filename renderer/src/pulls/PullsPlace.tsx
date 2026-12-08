@@ -5,7 +5,7 @@ import type { PrGroup, PrRow, PullRequestsView } from '../../../shared/pull-requ
 import { updatedWords } from '../threads/page-rules';
 import '../threads/pages.css';
 import './pulls.css';
-import { pullRowKey, sectionsOf, statusWords, troubleWords, type MergeHold } from './pull-rules';
+import { actionOf, isMergeHeld, pullRowKey, sectionsOf, statusWords, troubleWords, type MergeHold } from './pull-rules';
 import type { WorkItem } from '../types';
 
 export interface PullsListProps {
@@ -43,18 +43,51 @@ function PullSectionHead({ label, count, folded, onFold }: { label: string; coun
   </div>;
 }
 
-function PullLine({ row, now, linked, onOpenThread, onOpenLink }: {
+function PullLine({ row, now, linked, merging, onOpenThread, onOpenLink, onMerge, onSendBack }: {
   row: PrRow;
   now: number;
   linked: WorkItem | null;
+  merging: boolean;
   onOpenThread: (item: WorkItem) => void;
   onOpenLink: (url: string) => void;
+  onMerge: (row: PrRow) => void;
+  onSendBack: (row: PrRow) => void;
 }) {
   const openRow = () => {
     if (linked) onOpenThread(linked);
     else onOpenLink(row.url);
   };
   const openedAt = Date.parse(row.createdAt);
+  const action = actionOf(row);
+  const hasAction = merging || action !== null;
+  const button = merging
+    ? <button
+      type="button"
+      className="th-row-act pr-act-merge"
+      disabled
+      onClick={(e) => { e.stopPropagation(); }}
+    >
+      Merging…
+    </button>
+    : action === 'merge'
+      ? <button
+        type="button"
+        className="th-row-act pr-act-merge"
+        onClick={(e) => { e.stopPropagation(); onMerge(row); }}
+      >
+        Merge
+      </button>
+      : action === 'send-back'
+        ? <button
+          type="button"
+          className="th-row-act"
+          title="Send back to its thread"
+          aria-label="Send back to its thread"
+          onClick={(e) => { e.stopPropagation(); onSendBack(row); }}
+        >
+          Send back
+        </button>
+        : null;
   return <div
     className="row"
     role="button"
@@ -96,14 +129,15 @@ function PullLine({ row, now, linked, onOpenThread, onOpenLink }: {
           )
         ) : null}
       </div>
-      <div className="th-cell-when num">
+      <div className={`th-cell-when num${hasAction ? ' has-act' : ''}${merging ? ' pr-busy' : ''}`}>
         <span className="th-when">{Number.isFinite(openedAt) ? updatedWords(openedAt, now) : ''}</span>
+        {button}
       </div>
     </div>
   </div>;
 }
 
-export function PullsList({ view, now, items, onOpenThread, onOpenLink, onMerge: _onMerge, onSendBack: _onSendBack, held: _held }: PullsListProps) {
+export function PullsList({ view, now, items, onOpenThread, onOpenLink, onMerge, onSendBack, held }: PullsListProps) {
   const [folded, setFolded] = useState<Record<PrGroup, boolean>>({
     ready: false,
     blocked: false,
@@ -165,14 +199,19 @@ export function PullsList({ view, now, items, onOpenThread, onOpenLink, onMerge:
             onFold={() => toggleFold(section.group)}
           />
           {!isFolded && section.rows.map((row) => {
+            const key = pullRowKey(row);
             const linked = row.thread ? itemsByKey.get(`${row.thread.product}:${row.thread.id}`) ?? null : null;
+            const merging = row.busy === 'merging' || isMergeHeld(held, key);
             return <PullLine
-              key={pullRowKey(row)}
+              key={key}
               row={row}
               now={now}
               linked={linked}
+              merging={merging}
               onOpenThread={onOpenThread}
               onOpenLink={onOpenLink}
+              onMerge={onMerge}
+              onSendBack={onSendBack}
             />;
           })}
         </div>;

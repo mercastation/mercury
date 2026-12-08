@@ -54,7 +54,7 @@ export interface PaletteInside { sections: InsideSection[]; threads?: ReadonlyMa
 const NOTHING_INSIDE: PaletteInside = { sections: [] };
 const NONE_FOUND: Command[] = [];
 
-export function Palette({ products, supervisorPaused, itemCommands = [], batch = false, order = [], look, machine = 'dark', onSetLook, skyThemes = [], onSkyTheme, staleFiles = [], updateReady = null, onInstallUpdate, onCheckUpdate, moveToApplications = false, onMoveToApplications, filtering = false, onOpenFilter, onClearFilter, onView, teamLayout = false, onPause, onResume, onRankFirst, onOpenProjects, onNewProject, onNewThread, onStanding, onSettings, onUsage, onShortcuts, roomsOn = false, groups = [], onGroups, onPickGroup, teamLists, filePages, onHome, teammates = null, onTeammates, onPauseTeammate, boardUp = false, onFlipView, keyHints, onSetKeyHints, findThreads, findChats, findInside, findByDescription, onSearchFor, onFirstRun, onTutorial, onEndTutorial, onImportAgents, onDemo, onClose, findSettings, cloud = null, onCloudMode, outside = null, onOutside, onBringIn = null, open = true, phone = false, typed = '', recordInto = null, onRecord, onStopRecording }: {
+export function Palette({ products, supervisorPaused, itemCommands = [], batch = false, order = [], look, machine = 'dark', onSetLook, skyThemes = [], onSkyTheme, staleFiles = [], updateReady = null, onInstallUpdate, onCheckUpdate, moveToApplications = false, onMoveToApplications, filtering = false, onOpenFilter, onClearFilter, onView, teamLayout = false, onPause, onResume, onRankFirst, onOpenProjects, onNewProject, onNewThread, onStanding, onSettings, onUsage, onShortcuts, roomsOn = false, groups = [], onGroups, onPickGroup, teamLists, filePages, onHome, onPulls, teammates = null, onTeammates, onPauseTeammate, boardUp = false, onFlipView, keyHints, onSetKeyHints, findThreads, findChats, findInside, findByDescription, onSearchFor, onFirstRun, onTutorial, onEndTutorial, onImportAgents, onDemo, onClose, findSettings, cloud = null, onCloudMode, outside = null, onOutside, onBringIn = null, open = true, phone = false, typed = '', recordInto = null, onRecord, onStopRecording }: {
   /** The project a recording would land in, by name, and the two presses (main/meetings.mts). */
   recordInto?: string | null;
   onRecord?: () => void;
@@ -122,6 +122,8 @@ export function Palette({ products, supervisorPaused, itemCommands = [], batch =
   filePages?: readonly { id: string; title: string; hint?: string; run: () => void }[];
   /** Absent where there is no Home page, as on a phone. */
   onHome?: () => void;
+  // MERCURY: opens the PRs place.
+  onPulls?: () => void;
   /** Your teammates, or null where there are none to have. */
   teammates?: readonly { id: string; name: string; role: string | null; paused?: boolean }[] | null;
   /** 'team' for the team chat, 'roster' for the Teammates tab, or a teammate's id. */
@@ -224,6 +226,8 @@ export function Palette({ products, supervisorPaused, itemCommands = [], batch =
     // through the filter (../palette-keys).
     // Above Inbox, as in the sidebar, and so "home" lands here although Inbox answers to it too.
     ...(onHome ? [{ id: 'view-home', label: 'Go to Home', keywords: 'start overview', keyHint: goKeyHint('home'), run: onHome }] : []),
+    // MERCURY: Go to PRs row (shared/pull-requests.mts).
+    ...(onPulls ? [{ id: 'view-pulls', label: 'Go to PRs', keywords: 'pull requests merge github', keyHint: goKeyHint('pulls'), run: onPulls }] : []),
     ...pageRows({ team: teamLayout }).map((r) => ({ id: r.id, label: r.label, keywords: r.keywords, keyHint: r.keyHint, run: () => onView(r.view) })),
     // THE OTHER PAGE, AND EVERY GROUP ON IT (w-326fb83c0e). ⌘K found nothing
     // for "rooms", "groups" or "messages", so the only way onto the page was
@@ -433,7 +437,7 @@ export function Palette({ products, supervisorPaused, itemCommands = [], batch =
       run: () => onSetKeyHints(!keyHints),
     },
 
-  ], [itemCommands, batch, projects, supervisorPaused, order, onNewProject, onNewThread, recordInto, onRecord, onStopRecording, filtering, onOpenFilter, onClearFilter, onView, teamLayout, onPause, onResume, onRankFirst, onOpenProjects, onStanding, onSettings, onShortcuts, look, machine, onSetLook, skyThemes, onSkyTheme, staleFiles, updateReady, onInstallUpdate, moveToApplications, onMoveToApplications, boardUp, onFlipView, keyHints, onSetKeyHints, onFirstRun, onTutorial, onEndTutorial, onImportAgents, onDemo, cloud, onCloudMode, outside, onOutside, onBringIn]);
+  ], [itemCommands, batch, projects, supervisorPaused, order, onNewProject, onNewThread, recordInto, onRecord, onStopRecording, filtering, onOpenFilter, onClearFilter, onView, teamLayout, onPause, onResume, onRankFirst, onOpenProjects, onStanding, onSettings, onShortcuts, onHome, onPulls, look, machine, onSetLook, skyThemes, onSkyTheme, staleFiles, updateReady, onInstallUpdate, moveToApplications, onMoveToApplications, boardUp, onFlipView, keyHints, onSetKeyHints, onFirstRun, onTutorial, onEndTutorial, onImportAgents, onDemo, cloud, onCloudMode, outside, onOutside, onBringIn]);
   // The walkthrough's ⌘K is a short list, with the rest a word away.
   const drawn = useMemo(() => (onEndTutorial ? walkRows(commands) : commands), [onEndTutorial, commands]);
   return open ? <PaletteBox commands={drawn} findThreads={findThreads} findChats={findChats} findInside={findInside} findByDescription={findByDescription} findSettings={findSettings} onSearchFor={onSearchFor} onClose={onClose} phone={phone} typed={typed} /> : null;
