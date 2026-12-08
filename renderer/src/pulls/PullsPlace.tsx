@@ -67,7 +67,7 @@ function PullLine({ row, now, linked, held, sending, onOpenThread, onOpenLink, o
     else onOpenLink(row.url);
   };
   const openedAt = Date.parse(row.createdAt);
-  const effectiveRow = sending && row.busy !== 'merging' ? { ...row, busy: 'merging' as const } : row;
+  const effectiveRow = (held || sending) && row.busy !== 'merging' ? { ...row, busy: 'merging' as const } : row;
   const status = statusOf(effectiveRow);
   const inactive = held || sending || Boolean(row.busy);
   const action = inactive ? null : actionOf(row);

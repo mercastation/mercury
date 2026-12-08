@@ -108,6 +108,7 @@ describe('row hover action buttons in PullsList', () => {
     const heldRow = rowChunk(renderRows(fixturePulls, 'ready', startMergeHold(EMPTY_MERGE_HOLD, readyKey)), readyKey);
     expect(heldRow).not.toContain('has-act');
     expect(heldRow).not.toContain('th-row-act');
+    expect(heldRow).toContain('<span class="th-st s-running" aria-hidden="true"></span>Merging');
 
     const sendingRow = rowChunk(renderRows(fixturePulls, 'ready', EMPTY_MERGE_HOLD, new Set([readyKey])), readyKey);
     expect(sendingRow).not.toContain('has-act');
