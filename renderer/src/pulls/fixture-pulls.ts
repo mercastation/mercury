@@ -49,7 +49,7 @@ export const fixturePulls: PrRow[] = [
     repo: 'acme/onboard',
     number: 104,
     url: 'https://github.com/acme/onboard/pull/104',
-    title: 'Wait for reply on a new project first row',
+    title: 'Keep the first row when a project is made',
     createdAt: ago(1 * day),
     base: 'develop',
     headOid: 'c3d4e5f6',

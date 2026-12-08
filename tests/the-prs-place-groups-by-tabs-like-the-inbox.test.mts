@@ -68,11 +68,11 @@ describe('PullsList tabs and active-tab filtering', () => {
     expect(readyHtml).toContain('<div>Pull request</div><div class="th-col-state">Status</div><div class="th-col-proj">Repository</div><div class="th-col-prio">Into</div><div class="num">Opened</div>');
     expect(readyHtml).toContain('Move annual pricing toggle above the fold');
     expect(readyHtml).toContain('Tighten invite token expiry to 24 hours');
-    expect(readyHtml).not.toContain('Wait for reply on a new project first row');
+    expect(readyHtml).not.toContain('Keep the first row when a project is made');
     expect(readyHtml).not.toContain('Instrument signup funnel events');
 
     const blockedHtml = renderPulls(view, 'blocked');
-    expect(blockedHtml).toContain('Wait for reply on a new project first row');
+    expect(blockedHtml).toContain('Keep the first row when a project is made');
     expect(blockedHtml).toContain('Stop Safari card zoom flicker on hover');
     expect(blockedHtml).toContain('Switch billing webhook to signed timestamps');
     expect(blockedHtml).not.toContain('Move annual pricing toggle above the fold');
@@ -82,7 +82,7 @@ describe('PullsList tabs and active-tab filtering', () => {
     expect(draftHtml).toContain('Instrument signup funnel events');
     expect(draftHtml).toContain('Add deload week summary to program builder');
     expect(draftHtml).not.toContain('Move annual pricing toggle above the fold');
-    expect(draftHtml).not.toContain('Wait for reply on a new project first row');
+    expect(draftHtml).not.toContain('Keep the first row when a project is made');
   });
 });
 
