@@ -129,6 +129,10 @@ export const REQUEST_CHANNELS: Readonly<Record<string, string>> = {
   composeDemand: 'zero:compose-demand',
   setDemand: 'zero:set-demand',
   placeInDemand: 'zero:place-in-demand',
+  // MERCURY: PRs place read, merge and send-back channels (main/pull-requests.mts).
+  pullRequests: 'zero:pull-requests',
+  mergePullRequest: 'zero:pull-request-merge',
+  sendPullRequestBack: 'zero:pull-request-send-back',
   pauseSupervisor: 'zero:supervisor-pause',
   createProduct: 'zero:create-product',
   firstRunAnswer: 'zero:first-run-answer',
@@ -306,6 +310,8 @@ export const PUSH_CHANNELS: Readonly<Record<string, string>> = {
   onPhoneChanged: 'zero:phone-changed',
   // A model list changed in main, such as agy's arriving after launch.
   onModelsChanged: 'zero:models-changed',
+  // MERCURY: live PRs place updates pushed from main/pull-requests.mts.
+  onPullRequestsChanged: 'zero:pull-requests-changed',
 };
 
 // THE FEW THAT ARE NOT A STRAIGHT HANDOVER. Each is called with bare values

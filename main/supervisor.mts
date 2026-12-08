@@ -13,6 +13,9 @@ import type { BridgeStateEvent } from './task-remote-control.mts';
 import { taskFolderPath, real, restoreTaskFolder, heldRepositories, nameSome, spareFolderPath } from './task-folders.mts';
 import { SHIP_LABEL, ShipQueue, failureReply, readShipSettings, shipScriptFor, shipSlot, stopShips } from './ship-queue.mts';
 import { MainTests } from './main-went-red.mts';
+// MERCURY: PRs place watcher (main/pull-requests.mts).
+import { PullRequests } from './pull-requests.mts';
+import type { PullRequestsView } from '../shared/pull-requests.mts';
 import { SecurityScan } from './the-security-scan-went-red.mts';
 import { CloudServerWatch, serverError } from './cloud-server-down.mts';
 import { folderJob, warmFolderThread } from './task-folders-offthread.mts';
@@ -1396,6 +1399,9 @@ export class Supervisor {
   declare gitHubSignIn: GitHubPushSignIn | null;
   declare signInReturns: SignInReturns;
   declare mainTests: MainTests;
+  // MERCURY: PRs place watcher and its push hook to the window.
+  declare pullRequests: PullRequests;
+  declare onPullRequestsChanged: ((view: PullRequestsView) => void) | null;
   declare securityScan: SecurityScan;
   declare cloudServerWatch: Pick<CloudServerWatch, 'down' | 'up'>;
   declare sessions: Map<string, WorkerSession>;
@@ -1671,6 +1677,18 @@ export class Supervisor {
     // agent has ended its turn, so main was red for four days in October with
     // nobody reading the cross (main/main-went-red.mts).
     this.mainTests = new MainTests({ store, userDir });
+    // MERCURY: watch open PRs for the PRs place; polling starts only in Supervisor#start().
+    this.onPullRequestsChanged = null;
+    this.pullRequests = new PullRequests({
+      store,
+      userDir,
+      repoFolderOf: (slug) => {
+        const p = store.listProducts().find((x) => x.slug === slug);
+        return p?.repoPath && this.productFolder(p) === p.repoPath ? p.repoPath : null;
+      },
+      wake: () => { this.liftBrakeForHer?.(); this.wake(); },
+      changed: (view) => this.onPullRequestsChanged?.(view),
+    });
     this.securityScan = new SecurityScan({ store, userDir });
     this.cloudServerWatch = new CloudServerWatch({ store, userDir, home: config?.home || undefined });
     this._compactionJobs = new Map();
@@ -1973,6 +1991,8 @@ export class Supervisor {
     this._timer = setInterval(() => this.tick().catch((e) => console.warn('supervisor:', e.message)), POLL_MS);
     this.tick().catch(() => {});
     this.startMemoryLog();
+    // MERCURY: start PR polling only when the supervisor starts (keeps tests and ZERO_NO_SUPERVISOR quiet).
+    this.pullRequests?.start();
   }
 
   /** A line a minute of memory by task, kept a week in the app's own folder
@@ -2393,6 +2413,8 @@ export class Supervisor {
     clearInterval(this._roleWatchTimer);
     this._roleWatchTimer = undefined;
     this.mainTests?.stop();
+    // MERCURY: stop the PRs place polling timer when the supervisor stops.
+    this.pullRequests?.stop();
     this.securityScan?.stop();
     // The shared `codex app-server` goes with them. An orphaned one keeps every
     // thread it is holding alive after the supervisor that answers their
@@ -13770,6 +13792,8 @@ export class Supervisor {
       this.memoryGateTurnEnded(session);
       session.exitFailed = !!(signal || code !== 0 || session.transportFault || session.resultIsError || session.result == null);
       this.count?.('run_finished', runEndedProps(session, Date.now()));
+      // MERCURY: tie a pushed branch's open PR to this thread right after its run finishes.
+      void this.pullRequests?.runEnded(item, product.slug, cwd || (() => { try { return taskFolderPath(this.productFolder(product), item.id); } catch { return null; } })()).catch(() => {});
       this._recordRun(item, session);
       this._noteCloudNoRoom(session, code);
       this._noteCloudOutcome(session, code, signal);

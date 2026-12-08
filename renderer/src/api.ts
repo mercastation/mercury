@@ -18,6 +18,8 @@ import { fixtureEngineWorld, fixtureEngineSettings, fixtureSecondEngine, fixture
 import { fixtureBranches, fixtureFolders } from './fixtures';
 import { fixtureDemands } from './demands/fixture-demands';
 import type { DemandPatch, DemandRecord } from './demands/demand-rules';
+// MERCURY: PRs place bridge types (shared/pull-requests.mts).
+import type { PrActionResult, PullRequestsView } from '../../shared/pull-requests.mts';
 import { NAME, Name } from '../../shared/product-name.mjs';
 import type { CarryState } from '../../shared/carried-files.mts';
 import type { WasBeforeClose } from '../../shared/reopen-as-it-was.mts';
@@ -1607,6 +1609,28 @@ export const api = {
       return to;
     }
     return window.zero!.placeInDemand(p);
+  },
+
+  // MERCURY: PRs place read, merge, send-back and live updates (shared/pull-requests.mts).
+  async pullRequests(p?: { refresh?: boolean }): Promise<PullRequestsView> {
+    if (useFixtures || !window.zero?.pullRequests) return { rows: [], at: 0, asking: false };
+    return window.zero.pullRequests(p);
+  },
+
+  async mergePullRequest(p: { repo: string; number: number }): Promise<PrActionResult> {
+    if (useFixtures || !window.zero?.mergePullRequest) return { ok: false, said: 'Pull requests are not available.' };
+    return window.zero.mergePullRequest(p);
+  },
+
+  async sendPullRequestBack(p: { repo: string; number: number }): Promise<PrActionResult> {
+    if (useFixtures || !window.zero?.sendPullRequestBack) return { ok: false, said: 'Pull requests are not available.' };
+    return window.zero.sendPullRequestBack(p);
+  },
+
+  onPullRequestsChanged(fn: (view: PullRequestsView) => void): () => void {
+    const zero = window.zero;
+    if (useFixtures || !zero?.onPullRequestsChanged) return () => {};
+    return zero.onPullRequestsChanged(fn);
   },
 
   /* ------------------------------- settings ------------------------------- */

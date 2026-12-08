@@ -352,6 +352,12 @@ export function registerIpc<W extends IpcWindow>({ store, supervisor, config, wi
   };
   store.onChange = push;
   supervisor.onChange = push;
+  // MERCURY: push PRs place updates to the window through the same webContents.send channel.
+  if (supervisor) {
+    supervisor.onPullRequestsChanged = (view) => {
+      if (!window.isDestroyed()) window.webContents.send('zero:pull-requests-changed', view);
+    };
+  }
 
   // A worker mid-approval is frozen until the founder answers, so the spool
   // pushes like the store does.
@@ -1844,6 +1850,30 @@ export function registerIpc<W extends IpcWindow>({ store, supervisor, config, wi
   ipcMain.handle('zero:set-demand', (_e, { product, id, patch }: { product: string; id: string; patch?: Record<string, unknown> }) => store.setDemand(product, id, patch ?? {}));
   ipcMain.handle('zero:place-in-demand', (_e, { product, thread, demand }: { product: string; thread: string; demand?: string | null }) =>
     store.placeInDemand(product, String(thread), typeof demand === 'string' && demand ? demand : null, 'person'));
+
+  // MERCURY: PRs place read, merge and send-back handlers (main/pull-requests.mts).
+  const validPrKey = (a: unknown): { repo: string; number: number } | null => {
+    if (!a || typeof a !== 'object') return null;
+    const { repo, number } = a as { repo?: unknown; number?: unknown };
+    if (typeof repo !== 'string' || !repo.trim() || typeof number !== 'number' || !Number.isInteger(number) || number <= 0) return null;
+    return { repo, number };
+  };
+  ipcMain.handle('zero:pull-requests', (_e, a?: { refresh?: boolean }) => {
+    if (!supervisor?.pullRequests) return { rows: [], at: 0, asking: false };
+    return a?.refresh ? supervisor.pullRequests.refresh({ force: true }) : supervisor.pullRequests.opened();
+  });
+  ipcMain.handle('zero:pull-request-merge', (_e, a?: { repo: string; number: number }) => {
+    const key = validPrKey(a);
+    if (!key) return { ok: false, said: 'Not a pull request.' };
+    if (!supervisor?.pullRequests) return { ok: false, said: 'Pull requests are not available.' };
+    return supervisor.pullRequests.merge(key);
+  });
+  ipcMain.handle('zero:pull-request-send-back', (_e, a?: { repo: string; number: number }) => {
+    const key = validPrKey(a);
+    if (!key) return { ok: false, said: 'Not a pull request.' };
+    if (!supervisor?.pullRequests) return { ok: false, said: 'Pull requests are not available.' };
+    return supervisor.pullRequests.sendBack(key);
+  });
 
   ipcMain.handle('zero:create-product', (_e, { name, repoPath, ofMany }: { name: string; repoPath?: string; ofMany?: unknown }) => {
     const out = store.createProduct({ name, repoPath });

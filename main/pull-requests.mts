@@ -74,7 +74,7 @@ export interface PrStore {
   productDir(slug: string): string;
   readItem?(slug: string, id: string, now?: number): PrItem | null;
   shipped?(slug: string, id: string, result: { sha: string | null; labels: string[] }): unknown;
-  answerItem?(slug: string, id: string, input: { answer?: string | null; status?: string | null; typed?: string }): unknown;
+  answerItem?(slug: string, id: string, input: { answer?: string; status?: 'open'; typed?: string }): unknown;
 }
 
 export interface PullRequestsOptions {
@@ -136,9 +136,42 @@ function betterMention(candidate: PrItem, held: PrItem): boolean {
   return (candidate.createdAt ?? 0) > (held.createdAt ?? 0);
 }
 
+const PT_DIACRITICS = /[ãõçáéíóúâêô]/i;
+const PT_WORDS = new Set(['não', 'que', 'para', 'uma', 'com', 'dos', 'das', 'está', 'fazer', 'como']);
+
+/** Picks English or Portuguese from the thread's own words so the agent answers in the person's language. */
+export function languageOf(text: string): 'en' | 'pt' {
+  if (!text) return 'en';
+  if (PT_DIACRITICS.test(text)) return 'pt';
+  let hits = 0;
+  for (const word of text.toLowerCase().match(/[\p{L}]+/gu) ?? []) {
+    if (PT_WORDS.has(word)) {
+      hits += 1;
+      if (hits >= 2) return 'pt';
+    }
+  }
+  return 'en';
+}
+
 /** Composes the reply posted on a thread when sending a blocked PR back to be fixed. */
-export function sendBackWords(row: PrRow, head: string): string {
+export function sendBackWords(row: PrRow, head: string, lang: 'en' | 'pt' = 'en'): string {
   const reasons: string[] = [];
+  if (lang === 'pt') {
+    for (const w of row.why) {
+      if (w === 'conflict') {
+        reasons.push(`tem conflito com ${row.base}`);
+      } else if (w === 'checks') {
+        reasons.push(row.failing.length > 0 ? `estas checagens estão falhando: ${row.failing.join(', ')}` : 'as checagens estão falhando');
+      } else if (w === 'behind') {
+        reasons.push(`o ramo está atrás de ${row.base}`);
+      }
+    }
+    const line1 = `A PR #${row.number} (${row.url}) ainda não pode ser mesclada: ${reasons.join('; ')}.`;
+    const line2 = head
+      ? `Corrija no ramo dela (${head}), envie e avise quando estiver pronta para o merge.`
+      : 'Corrija no ramo dela, envie e avise quando estiver pronta para o merge.';
+    return `${line1}\n${line2}`;
+  }
   for (const w of row.why) {
     if (w === 'conflict') {
       reasons.push(`it conflicts with ${row.base}`);
@@ -395,7 +428,8 @@ export class PullRequests {
       return { ok: false, said: 'There is no thread to send this to.' };
     }
     const head = this.liveOf(key.repo, key.number)?.head || this.linkOf(key.repo, key.number)?.head || '';
-    const words = sendBackWords(row, head);
+    const lang = languageOf([existing.title, existing.body].filter(Boolean).join('\n'));
+    const words = sendBackWords(row, head, lang);
     // Mirror main/ipc.mts zero:answer: answerItem with status 'open' reopens even a done thread, then wake starts the turn.
     this.store.answerItem?.(row.thread.product, row.thread.id, { answer: words, typed: words, status: 'open' });
     this.wake?.();

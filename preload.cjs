@@ -150,6 +150,10 @@ contextBridge.exposeInMainWorld('zero', {
   composeDemand: (payload) => ipcRenderer.invoke('zero:compose-demand', payload),
   setDemand: (payload) => ipcRenderer.invoke('zero:set-demand', payload),
   placeInDemand: (payload) => ipcRenderer.invoke('zero:place-in-demand', payload),
+  // MERCURY: PRs place read, merge and send-back channels (main/pull-requests.mts).
+  pullRequests: (payload) => ipcRenderer.invoke('zero:pull-requests', payload),
+  mergePullRequest: (payload) => ipcRenderer.invoke('zero:pull-request-merge', payload),
+  sendPullRequestBack: (payload) => ipcRenderer.invoke('zero:pull-request-send-back', payload),
   pauseSupervisor: (paused) => ipcRenderer.invoke('zero:supervisor-pause', paused),
   createProduct: (payload) => ipcRenderer.invoke('zero:create-product', payload),
   // The first run. Its example task is a real row with no session behind it,
@@ -383,6 +387,12 @@ contextBridge.exposeInMainWorld('zero', {
     const handler = () => fn();
     ipcRenderer.on('zero:models-changed', handler);
     return () => ipcRenderer.removeListener('zero:models-changed', handler);
+  },
+  // MERCURY: live PRs place updates pushed from main/pull-requests.mts.
+  onPullRequestsChanged: (fn) => {
+    const handler = (_e, view) => fn(view);
+    ipcRenderer.on('zero:pull-requests-changed', handler);
+    return () => ipcRenderer.removeListener('zero:pull-requests-changed', handler);
   },
   // What was just decided, and on which card. The Cmd+Y chord is caught in the
   // main process (it has to outrank the game), so this is the only way the page

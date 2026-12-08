@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { PullRequests, sendBackWords, type PrStore } from '../main/pull-requests.mts';
+import { PullRequests, languageOf, sendBackWords, type PrStore } from '../main/pull-requests.mts';
 import { appendPrLink } from '../main/pull-requests-disk.mts';
 import type { RunGh, RunGit } from '../main/pull-requests-gh.mts';
 import type { PrRow } from '../shared/pull-requests.mts';
@@ -81,6 +81,30 @@ describe('composing send-back words for a blocked pull request', () => {
     expect(sendBackWords(row({ why: ['conflict', 'checks', 'behind', 'review'], failing: ['lint'] }), 'feat/cart')).toBe(
       'Pull request #24 (https://github.com/acme/shop/pull/24) cannot be merged yet: it conflicts with main; these checks are failing: lint; its branch is behind main.\n'
       + 'Fix it on its branch (feat/cart), push, and say when it is ready to merge.',
+    );
+  });
+
+  it('composes Portuguese replies and picks the language from the thread title and body', () => {
+    expect(languageOf('Add the cart page')).toBe('en');
+    expect(languageOf('Fix one bug com login')).toBe('en');
+    expect(languageOf('Adicionar página de carrinho')).toBe('pt');
+    expect(languageOf('Como fazer uma tela para o carrinho')).toBe('pt');
+
+    expect(sendBackWords(row({ why: ['conflict'] }), 'feat/cart', 'pt')).toBe(
+      'A PR #24 (https://github.com/acme/shop/pull/24) ainda não pode ser mesclada: tem conflito com main.\n'
+      + 'Corrija no ramo dela (feat/cart), envie e avise quando estiver pronta para o merge.',
+    );
+    expect(sendBackWords(row({ why: ['checks'], failing: ['unit-tests', 'lint'] }), 'feat/cart', 'pt')).toBe(
+      'A PR #24 (https://github.com/acme/shop/pull/24) ainda não pode ser mesclada: estas checagens estão falhando: unit-tests, lint.\n'
+      + 'Corrija no ramo dela (feat/cart), envie e avise quando estiver pronta para o merge.',
+    );
+    expect(sendBackWords(row({ why: ['checks'], failing: [] }), 'feat/cart', 'pt')).toBe(
+      'A PR #24 (https://github.com/acme/shop/pull/24) ainda não pode ser mesclada: as checagens estão falhando.\n'
+      + 'Corrija no ramo dela (feat/cart), envie e avise quando estiver pronta para o merge.',
+    );
+    expect(sendBackWords(row({ why: ['behind'], base: 'release' }), 'feat/cart', 'pt')).toBe(
+      'A PR #24 (https://github.com/acme/shop/pull/24) ainda não pode ser mesclada: o ramo está atrás de release.\n'
+      + 'Corrija no ramo dela (feat/cart), envie e avise quando estiver pronta para o merge.',
     );
   });
 });
@@ -195,5 +219,51 @@ describe('sending a blocked pull request back to its thread', () => {
       said: 'There is no thread to send this to.',
     });
     expect(wakes).toBe(1);
+  });
+
+  it('posts the reply in Portuguese when the thread itself is written in Portuguese', async () => {
+    appendPrLink(productDir, {
+      repo: 'acme/shop', number: 27, url: 'https://github.com/acme/shop/pull/27',
+      product: 'shop', thread: 'w-pt', source: 'agent', head: 'feat/carrinho', at: T0 - 5_000,
+    });
+    const replies: Array<{ slug: string; id: string; input: { answer?: string; status?: 'open'; typed?: string } }> = [];
+    const items = [
+      { product: 'shop', id: 'w-pt', title: 'Adicionar o carrinho de compras', body: 'Para fazer o fluxo completo', status: 'open', createdAt: T0 - 10_000 },
+    ];
+    const store: PrStore = {
+      listProducts: () => [{ slug: 'shop', repoPath: null }],
+      listItems: () => items,
+      productDir: () => productDir,
+      readItem: (slug, id) => items.find((i) => i.product === slug && i.id === id) ?? null,
+      answerItem: (slug, id, input) => { replies.push({ slug, id, input }); },
+    };
+    const gh: RunGh = async (args) => {
+      if (args[0] === 'auth' && args[1] === 'status') {
+        return { code: 0, out: JSON.stringify({ hosts: { 'github.com': [{ state: 'success', active: true, login: 'octo' }] } }) };
+      }
+      if (args[0] === 'auth' && args[1] === 'token') return { code: 0, out: 'tok-octo\n' };
+      if (args[0] === 'search') return { code: 0, out: '[]' };
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          code: 0,
+          out: JSON.stringify({
+            number: 27, url: 'https://github.com/acme/shop/pull/27', title: 'Adicionar carrinho',
+            state: 'OPEN', isDraft: false, mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY',
+            statusCheckRollup: [], reviewDecision: 'APPROVED',
+            baseRefName: 'main', headRefName: 'feat/carrinho', headRefOid: 'oid-27',
+            createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:05:00Z',
+          }),
+        };
+      }
+      return { code: 1, out: '' };
+    };
+    const watcher = new PullRequests({ store, userDir, repoFolderOf: () => null, gh, git: noGit, now: () => T0 });
+    await watcher.refresh();
+
+    expect(await watcher.sendBack({ repo: 'acme/shop', number: 27 })).toEqual({ ok: true });
+    expect(replies[0]?.input.answer).toBe(
+      'A PR #27 (https://github.com/acme/shop/pull/27) ainda não pode ser mesclada: tem conflito com main.\n'
+      + 'Corrija no ramo dela (feat/carrinho), envie e avise quando estiver pronta para o merge.',
+    );
   });
 });

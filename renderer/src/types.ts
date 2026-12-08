@@ -13,6 +13,8 @@ import type { TryAgainOutcome } from './try-again';
 import type { EngineSetupState } from './plan-setup';
 import type { MeetingState } from './meeting-card';
 import type { DemandPatch, DemandRecord } from './demands/demand-rules';
+// MERCURY: PRs place bridge types (shared/pull-requests.mts).
+import type { PrActionResult, PullRequestsView } from '../../shared/pull-requests.mts';
 
 export type { AgentVoice };
 
@@ -1993,6 +1995,10 @@ declare global {
       composeDemand(p: { product: string; name: string; about?: string; today?: string; threads?: string[] }): Promise<DemandRecord | null>;
       setDemand(p: { product: string; id: string; patch: DemandPatch }): Promise<DemandRecord | null>;
       placeInDemand(p: { product: string; thread: string; demand: string | null }): Promise<DemandRecord | null>;
+      // MERCURY: PRs place read, merge and send-back channels (main/pull-requests.mts).
+      pullRequests?(p?: { refresh?: boolean }): Promise<PullRequestsView>;
+      mergePullRequest?(p: { repo: string; number: number }): Promise<PrActionResult>;
+      sendPullRequestBack?(p: { repo: string; number: number }): Promise<PrActionResult>;
       pauseSupervisor(paused: boolean): Promise<SupervisorStatus>;
       createProduct(p: { name: string; repoPath?: string | null }): Promise<{ slug: string }>;
       // THE FIRST RUN. Both optional for the same reason chooseFolder is: a
@@ -2114,6 +2120,8 @@ declare global {
       onZoomPercent?(fn: (p: { percent?: number }) => void): () => void;
       onPhoneChanged?(fn: () => void): () => void;
       onModelsChanged?(fn: () => void): () => void;
+      // MERCURY: live PRs place updates pushed from main/pull-requests.mts.
+      onPullRequestsChanged?(fn: (view: PullRequestsView) => void): () => void;
       // A press on a recording (main/meetings.mts); what it changes rides the snapshot.
       meeting?(p: { action: 'record' | 'stop' | 'model' | 'open' | 'dismiss' | 'get'; product?: string }): Promise<unknown>;
       phoneLink?(p:{ action: 'status' | 'on' | 'off' | 'reset' | 'via' | 'stop-alerts'; via?: PhoneRoute; device?: string }): Promise<PhoneLink>;
