@@ -86,9 +86,11 @@ describe('listing open pull requests authored by the user with no thread', () =>
       }
       return { code: 1, out: '' };
     };
-    const git: RunGit = async () => ({ code: 128, out: '' });
+    const git: RunGit = async (args) => (
+      args.includes('get-url') ? { code: 0, out: 'https://github.com/acme/shop.git\n' } : { code: 128, out: '' }
+    );
 
-    const watcher = new PullRequests({ store, userDir, repoFolderOf: () => null, gh, git, now: () => T0 });
+    const watcher = new PullRequests({ store, userDir, repoFolderOf: () => '/repos/shop', gh, git, now: () => T0 });
     expect(watcher.view()).toEqual({ rows: [], at: 0, asking: false });
 
     const view = await watcher.refresh();
@@ -153,10 +155,12 @@ describe('listing open pull requests authored by the user with no thread', () =>
       }
       return { code: 1, out: '' };
     };
-    const git: RunGit = async () => ({ code: 128, out: '' });
+    const git: RunGit = async (args) => (
+      args.includes('get-url') ? { code: 0, out: 'https://github.com/acme/shop.git\n' } : { code: 128, out: '' }
+    );
 
     const watcher = new PullRequests({
-      store, userDir, repoFolderOf: () => null, gh, git, now: () => T0,
+      store, userDir, repoFolderOf: () => '/repos/shop', gh, git, now: () => T0,
       wait: async (ms) => { waited.push(ms); },
     });
 

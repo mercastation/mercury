@@ -33,7 +33,10 @@ afterEach(() => {
 describe('tying an unlinked pull request from a thread worktree folder', () => {
   it('ties a renamed branch in the same repo with source folder and ignores the same branch in another repo', async () => {
     const store: PrStore = {
-      listProducts: () => [{ slug: 'shop', repoPath: '/repos/shop' }],
+      listProducts: () => [
+        { slug: 'shop', repoPath: '/repos/shop' },
+        { slug: 'billing', repoPath: '/repos/billing' },
+      ],
       listItems: () => [
         {
           product: 'shop',
@@ -104,6 +107,7 @@ describe('tying an unlinked pull request from a thread worktree folder', () => {
         };
       }
       if (args.includes('get-url')) {
+        if (args[1] === '/repos/billing') return { code: 0, out: 'git@work:other/billing.git\n' };
         return { code: 0, out: 'git@work:acme/shop.git\n' };
       }
       return { code: 1, out: '' };
@@ -112,7 +116,7 @@ describe('tying an unlinked pull request from a thread worktree folder', () => {
     const watcher = new PullRequests({
       store,
       userDir,
-      repoFolderOf: (slug) => (slug === 'shop' ? '/repos/shop' : null),
+      repoFolderOf: (slug) => (slug === 'shop' ? '/repos/shop' : slug === 'billing' ? '/repos/billing' : null),
       gh,
       git,
       now: () => T0,
@@ -147,7 +151,10 @@ describe('tying an unlinked pull request from a thread worktree folder', () => {
 
   it('never ties a cross-repository (fork) PR by folder branch match', async () => {
     const store: PrStore = {
-      listProducts: () => [{ slug: 'shop', repoPath: '/repos/shop' }],
+      listProducts: () => [
+        { slug: 'shop', repoPath: '/repos/shop' },
+        { slug: 'billing', repoPath: '/repos/billing' },
+      ],
       listItems: () => [{ product: 'shop', id: 'w-cart-1', title: 'Add the cart', status: 'open', createdAt: T0 }],
       productDir: () => productDir,
     };

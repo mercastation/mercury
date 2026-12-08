@@ -188,8 +188,11 @@ describe('sending a blocked pull request back to its thread', () => {
       return { code: 1, out: '' };
     };
 
+    const acmeGit: RunGit = async (args) => (
+      args.includes('get-url') ? { code: 0, out: 'https://github.com/acme/shop.git\n' } : { code: 128, out: '' }
+    );
     const watcher = new PullRequests({
-      store, userDir, repoFolderOf: () => null, gh, git: noGit, now: () => T0,
+      store, userDir, repoFolderOf: () => '/repos/shop', gh, git: acmeGit, now: () => T0,
       wake: () => { wakes += 1; },
     });
     await watcher.refresh();
@@ -400,8 +403,11 @@ describe('sending a blocked pull request back to its thread', () => {
       productDir: () => productDir,
       readItem: (slug, id) => items.find((i) => i.product === slug && i.id === id) ?? null,
     };
+    const acmeGit: RunGit = async (args) => (
+      args.includes('get-url') ? { code: 0, out: 'https://github.com/acme/shop.git\n' } : { code: 128, out: '' }
+    );
     const watcher = new PullRequests({
-      store, userDir, repoFolderOf: () => null, gh, git: noGit, now: () => T0,
+      store, userDir, repoFolderOf: () => '/repos/shop', gh, git: acmeGit, now: () => T0,
       wake: () => { wakes += 1; },
     });
     await watcher.refresh();

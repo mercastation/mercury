@@ -28,8 +28,8 @@ import {
   looksOffline,
   mergeFacts,
   mergePr,
+  originRepoOf,
   prOfBranch,
-  repoOfRemote,
   runGhAs,
   runGit,
   searchMine,
@@ -49,6 +49,8 @@ const UNREADABLE_MAX_MS = 6 * 60 * 60_000;
 const POLL_PENDING_MS = 60_000;
 const POLL_ACTIVE_MS = 5 * 60_000;
 const POLL_IDLE_MS = 30 * 60_000;
+const OWNERS_CACHE_MS = 15 * 60_000;
+const MAX_SUB_FOLDERS = 40;
 const CONCURRENCY = 4;
 const VALID_REPO = /^[\w.-]+\/[\w.-]+$/;
 
@@ -113,6 +115,42 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => {
 
 function ownerOf(repo: string): string {
   return (repo.split('/')[0] ?? '').toLowerCase();
+}
+
+function hasGitEntry(dir: string): boolean {
+  try {
+    return fs.existsSync(path.join(dir, '.git'));
+  } catch {
+    return false;
+  }
+}
+
+function immediateGitSubfolders(folder: string, limit: number): string[] {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(folder, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const subRepos: string[] = [];
+  let inspected = 0;
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue;
+    const sub = path.join(folder, entry.name);
+    let isDir = entry.isDirectory();
+    if (!isDir && entry.isSymbolicLink()) {
+      try {
+        isDir = fs.statSync(sub).isDirectory();
+      } catch {
+        isDir = false;
+      }
+    }
+    if (!isDir) continue;
+    inspected += 1;
+    if (inspected > limit) break;
+    if (hasGitEntry(sub)) subRepos.push(sub);
+  }
+  return subRepos;
 }
 
 function taskFolderName(id: string): string | null {
@@ -242,6 +280,8 @@ export class PullRequests {
   private tokens = new Map<string, string | null>();
   // Owner -> login that can push (in memory only, separate from persisted read accounts).
   private mergeAccounts = new Map<string, string>();
+  // Lower-cased GitHub owners of configured projects, remembered for 15 minutes.
+  private cachedOwners: { owners: Set<string>; at: number } | null = null;
   private knownLogins: string[] = [];
   private activeLogin: string | undefined;
   private accounts: Record<string, string>;
@@ -304,7 +344,10 @@ export class PullRequests {
     if (!opts?.force && this.currentView.at > 0 && this.now() - this.currentView.at < FRESH_MS) {
       return Promise.resolve(this.view());
     }
-    if (opts?.force) this.unreadable.clear();
+    if (opts?.force) {
+      this.unreadable.clear();
+      this.cachedOwners = null;
+    }
 
     this.currentView = { ...this.currentView, asking: true };
     this.emit();
@@ -314,6 +357,62 @@ export class PullRequests {
     });
     this.inflight = flight;
     return flight;
+  }
+
+  /** Lower-cased GitHub owners of configured projects (or their immediate sub-repositories); never throws. */
+  async projectOwners(): Promise<Set<string>> {
+    const now = this.now();
+    if (this.cachedOwners && now - this.cachedOwners.at < OWNERS_CACHE_MS) {
+      return new Set(this.cachedOwners.owners);
+    }
+    const owners = new Set<string>();
+    const seenFolders = new Set<string>();
+    try {
+      let products: ReadonlyArray<PrProduct>;
+      try {
+        products = this.store.listProducts();
+      } catch {
+        products = [];
+      }
+      for (const product of products) {
+        let folder: string | null;
+        try {
+          folder = this.repoFolderOf(product.slug);
+        } catch {
+          continue;
+        }
+        if (!folder || seenFolders.has(folder)) continue;
+        seenFolders.add(folder);
+        try {
+          const direct = await originRepoOf(this.git, folder);
+          if (direct) {
+            const owner = ownerOf(direct);
+            if (owner) owners.add(owner);
+            continue;
+          }
+          if (hasGitEntry(folder)) continue;
+          const subRepos = immediateGitSubfolders(folder, MAX_SUB_FOLDERS);
+          const found = await mapLimit(subRepos, CONCURRENCY, async (sub) => {
+            try {
+              return await originRepoOf(this.git, sub);
+            } catch {
+              return null;
+            }
+          });
+          for (const repo of found) {
+            if (!repo) continue;
+            const owner = ownerOf(repo);
+            if (owner) owners.add(owner);
+          }
+        } catch {
+          // A failing folder is skipped.
+        }
+      }
+    } catch {
+      // Never throws.
+    }
+    this.cachedOwners = { owners, at: this.now() };
+    return new Set(owners);
   }
 
   /** Ties the PR of a thread's pushed branch right after a run finishes; never throws. */
@@ -870,37 +969,11 @@ export class PullRequests {
         }
       }
 
-      // Collect every PR to ask GitHub about: open links, every login's open PRs, and mentioned URLs.
+      // Collect every PR to ask GitHub about: open links, mentioned URLs, and (filtered) open PRs per login.
       const targets = new Map<string, { repo: string; number: number; foundBy?: string }>();
       for (const [key, link] of foldedLinks) {
         if (link.mergedAt !== undefined || link.closedAt !== undefined) continue;
         targets.set(key, { repo: link.repo, number: link.number });
-      }
-      let gotAnyToken = false;
-      for (const login of this.knownLogins) {
-        const token = await this.getToken(login, trackedGh);
-        if (!token) continue;
-        gotAnyToken = true;
-        const mine = await searchMine(trackedGh, token);
-        for (const hit of mine) {
-          const key = prKey(hit.repo, hit.number);
-          const existing = targets.get(key);
-          if (existing) {
-            if (!existing.foundBy) existing.foundBy = login;
-          } else {
-            targets.set(key, { repo: hit.repo, number: hit.number, foundBy: login });
-          }
-        }
-      }
-      if (!gotAnyToken && this.knownLogins.length > 0) {
-        // Older gh without `auth token --user`: run without a token (the active account).
-        const mine = await searchMine(trackedGh, undefined);
-        for (const hit of mine) {
-          const key = prKey(hit.repo, hit.number);
-          if (!targets.has(key)) {
-            targets.set(key, { repo: hit.repo, number: hit.number });
-          }
-        }
       }
       for (const [key, mention] of mentions) {
         if (this.endedMentions.has(key)) continue;
@@ -908,6 +981,44 @@ export class PullRequests {
         if (existingLink && (existingLink.mergedAt !== undefined || existingLink.closedAt !== undefined)) continue;
         if (!targets.has(key)) {
           targets.set(key, { repo: mention.repo, number: mention.number });
+        }
+      }
+
+      const owners = await this.projectOwners();
+      const recordSearchHit = (hit: { repo: string; number: number }, login?: string) => {
+        const key = prKey(hit.repo, hit.number);
+        const existing = targets.get(key);
+        if (existing) {
+          if (login && !existing.foundBy) existing.foundBy = login;
+          return;
+        }
+        const diskLink = foldedLinks.get(key);
+        const isMergedLink = diskLink?.mergedAt !== undefined;
+        const hasTieOrMention = !isMergedLink && (diskLink !== undefined || mentions.has(key));
+        if (!hasTieOrMention && !owners.has(ownerOf(hit.repo))) return;
+        targets.set(
+          key,
+          login
+            ? { repo: hit.repo, number: hit.number, foundBy: login }
+            : { repo: hit.repo, number: hit.number },
+        );
+      };
+
+      let gotAnyToken = false;
+      for (const login of this.knownLogins) {
+        const token = await this.getToken(login, trackedGh);
+        if (!token) continue;
+        gotAnyToken = true;
+        const mine = await searchMine(trackedGh, token);
+        for (const hit of mine) {
+          recordSearchHit(hit, login);
+        }
+      }
+      if (!gotAnyToken && this.knownLogins.length > 0) {
+        // Older gh without `auth token --user`: run without a token (the active account).
+        const mine = await searchMine(trackedGh, undefined);
+        for (const hit of mine) {
+          recordSearchHit(hit);
         }
       }
 
@@ -1156,13 +1267,11 @@ export class PullRequests {
       const productItems = itemsByProduct.get(product.slug);
       if (!productItems || productItems.length === 0) continue;
 
-      const [worktrees, originRes] = await Promise.all([
+      const [worktrees, repo] = await Promise.all([
         foldersOf(this.git, repoFolder),
-        this.git(['-C', repoFolder, 'remote', 'get-url', 'origin']),
+        originRepoOf(this.git, repoFolder),
       ]);
-      if (originRes.code !== 0 || worktrees.length === 0) continue;
-      const repo = repoOfRemote(originRes.out.trim());
-      if (!repo) continue;
+      if (!repo || worktrees.length === 0) continue;
 
       const itemByFolder = new Map<string, PrItem>();
       for (const item of productItems) {

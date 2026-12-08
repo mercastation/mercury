@@ -121,9 +121,11 @@ describe('choosing and remembering the github.com account per owner', () => {
       }
       return { code: 1, out: '' };
     };
-    const git: RunGit = async () => ({ code: 128, out: '' });
+    const git: RunGit = async (args) => (
+      args.includes('get-url') ? { code: 0, out: 'https://github.com/guild/web.git\n' } : { code: 128, out: '' }
+    );
 
-    const first = new PullRequests({ store, userDir, repoFolderOf: () => null, gh, git, now: () => T0 });
+    const first = new PullRequests({ store, userDir, repoFolderOf: () => '/repos/web', gh, git, now: () => T0 });
     const view1 = await first.refresh();
     expect(view1.rows).toHaveLength(3);
 
@@ -147,7 +149,7 @@ describe('choosing and remembering the github.com account per owner', () => {
 
     // A fresh instance reads pull-requests.json and goes straight to partner-bot on the first try.
     attempts['partner-org/sdk'] = [];
-    const second = new PullRequests({ store, userDir, repoFolderOf: () => null, gh, git, now: () => T0 + 60_000 });
+    const second = new PullRequests({ store, userDir, repoFolderOf: () => '/repos/web', gh, git, now: () => T0 + 60_000 });
     await second.refresh();
     expect(attempts['partner-org/sdk']).toEqual(['partner-bot']);
   });
@@ -274,7 +276,10 @@ describe('choosing and remembering the github.com account per owner', () => {
       return { code: 1, out: '' };
     };
 
-    const wOld = new PullRequests({ store, userDir, repoFolderOf: () => null, gh: ghOld, git, now: () => T0 });
+    const acmeGit: RunGit = async (args) => (
+      args.includes('get-url') ? { code: 0, out: 'https://github.com/acme/shop.git\n' } : { code: 128, out: '' }
+    );
+    const wOld = new PullRequests({ store, userDir, repoFolderOf: () => '/repos/shop', gh: ghOld, git: acmeGit, now: () => T0 });
     const oldView = await wOld.refresh({ force: true });
     expect(oldView.rows).toHaveLength(1);
     expect(oldView.rows[0].number).toBe(8);

@@ -366,6 +366,13 @@ export function repoOfRemote(url: string): string | null {
   return `${owner}/${name}`;
 }
 
+/** Reads the `owner/name` of a folder's `origin` remote, or null if unavailable or not a GitHub-style URL. */
+export async function originRepoOf(git: RunGit, folder: string): Promise<string | null> {
+  const res = await git(['-C', folder, 'remote', 'get-url', 'origin']);
+  if (res.code !== 0) return null;
+  return repoOfRemote(res.out.trim());
+}
+
 /** Lists every worktree of a repository that has a named branch checked out. */
 export async function foldersOf(
   git: RunGit,

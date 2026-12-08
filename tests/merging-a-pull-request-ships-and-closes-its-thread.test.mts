@@ -115,8 +115,11 @@ describe('merging a pull request from the PRs place', () => {
       return { code: 1, out: '' };
     };
 
+    const acmeGit: RunGit = async (args) => (
+      args.includes('get-url') ? { code: 0, out: 'https://github.com/acme/shop.git\n' } : { code: 128, out: '' }
+    );
     const watcher = new PullRequests({
-      store, userDir, repoFolderOf: () => null, gh, git: noGit, now: () => T0,
+      store, userDir, repoFolderOf: () => '/repos/shop', gh, git: acmeGit, now: () => T0,
       changed: (v) => emitted.push(v),
     });
     await watcher.refresh();
@@ -319,8 +322,11 @@ describe('merging a pull request from the PRs place', () => {
       return { code: 1, out: '' };
     };
 
+    const acmeGit: RunGit = async (args) => (
+      args.includes('get-url') ? { code: 0, out: 'https://github.com/acme/shop.git\n' } : { code: 128, out: '' }
+    );
     const watcher = new PullRequests({
-      store, userDir, repoFolderOf: () => null, gh, git: noGit, now: () => T0,
+      store, userDir, repoFolderOf: () => '/repos/shop', gh, git: acmeGit, now: () => T0,
       wait: async (ms) => {
         waited.push(ms);
         currentPr = rawPr({ headRefOid: 'oid-after-wait', mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN' });

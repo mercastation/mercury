@@ -36,6 +36,9 @@ const emptyStore = (): PrStore => ({
   productDir: () => productDir,
 });
 const noGit: RunGit = async () => ({ code: 128, out: '' });
+const acmeGit: RunGit = async (args) => (
+  args.includes('get-url') ? { code: 0, out: 'https://github.com/acme/shop.git\n' } : { code: 128, out: '' }
+);
 
 describe('trouble states, 30 s freshness and single-flight refresh', () => {
   it('reports no-gh when gh is missing and signed-out when no account is logged in', async () => {
@@ -78,7 +81,7 @@ describe('trouble states, 30 s freshness and single-flight refresh', () => {
       return { code: 1, out: '' };
     };
 
-    const watcher = new PullRequests({ store: emptyStore(), userDir, repoFolderOf: () => null, gh, git: noGit, now: () => clock });
+    const watcher = new PullRequests({ store: emptyStore(), userDir, repoFolderOf: () => '/repos/shop', gh, git: acmeGit, now: () => clock });
     const online = await watcher.refresh();
     expect(online.rows).toHaveLength(1);
     expect(online.trouble).toBeUndefined();
@@ -197,9 +200,9 @@ describe('trouble states, 30 s freshness and single-flight refresh', () => {
     const watcher = new PullRequests({
       store,
       userDir,
-      repoFolderOf: () => null,
+      repoFolderOf: () => '/repos/shop',
       gh,
-      git: noGit,
+      git: acmeGit,
       now: () => clock,
       log: { warn: (msg: string) => warnings.push(msg) },
       changed: () => { throw new Error('window closed'); },
@@ -272,7 +275,7 @@ describe('trouble states, 30 s freshness and single-flight refresh', () => {
       return { code: 1, out: '' };
     };
 
-    const watcher = new PullRequests({ store: emptyStore(), userDir, repoFolderOf: () => null, gh, git: noGit, now: () => clock });
+    const watcher = new PullRequests({ store: emptyStore(), userDir, repoFolderOf: () => '/repos/shop', gh, git: acmeGit, now: () => clock });
     expect((await watcher.refresh()).rows.map((r) => r.number)).toEqual([12]);
 
     for (const msg of ['net/http: TLS handshake timeout', 'read tcp: i/o timeout', 'gh timed out']) {
