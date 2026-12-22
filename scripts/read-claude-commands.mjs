@@ -44,6 +44,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { findClaudeBin } from '../main/claude-bin.mts';
+import { askClaude } from './ask-claude.mjs';
 // The app's name is never typed, here or in what this writes out.
 import { Possessive } from '../shared/product-name.mjs';
 
@@ -271,18 +272,61 @@ export function claudeVersion(binPath) {
   }
 }
 
-export function build(binPath) {
-  const records = readRecords(binPath);
-  const missing = WANTED.filter((n) => !records.has(n));
-  if (missing.length) {
+function missingError(version, missing) {
+  return new Error(
+    `Claude Code ${version ?? 'on this Mac'} no longer registers these as ` +
+    `commands a headless run can execute: ${missing.map((n) => `/${n}`).join(', ')}. ` +
+    'The reply-box menu offers them, so it would be offering a word the CLI does not know. ' +
+    'Either they were renamed, or they stopped carrying supportsNonInteractive; read the ' +
+    'binary and fix WANTED in scripts/read-claude-commands.mjs.',
+  );
+}
+
+/** The menu's row for one command of the headless answer. Its description is
+ *  whole even where the binary had a getter: that session composed it. */
+export function commandFromCli(c) {
+  return {
+    name: c.name,
+    description: c.description,
+    menuDescription: null,
+    whole: true,
+    argumentHint: c.argumentHint || null,
+    aliases: Array.isArray(c.aliases) ? c.aliases : [],
+  };
+}
+
+/** The table when the bundle holds nothing to parse (scripts/ask-claude.mjs). */
+export function buildFromCli(binPath, { ask = askClaude } = {}) {
+  const answer = ask(binPath);
+  const version = answer?.claude_code_version ?? claudeVersion(binPath);
+  if (!Array.isArray(answer?.commands)) {
     throw new Error(
-      `Claude Code ${claudeVersion(binPath) ?? 'on this Mac'} no longer registers these as ` +
-      `commands a headless run can execute: ${missing.map((n) => `/${n}`).join(', ')}. ` +
-      'The reply-box menu offers them, so it would be offering a word the CLI does not know. ' +
-      'Either they were renamed, or they stopped carrying supportsNonInteractive; read the ' +
-      'binary and fix WANTED in scripts/read-claude-commands.mjs.',
+      `Claude Code ${version ?? 'on this Mac'} holds no command record this can parse, and ` +
+      'did not answer the headless initialize request either, so nothing says which commands ' +
+      'a headless run can execute. Read scripts/ask-claude.mjs and scripts/read-claude-commands.mjs.',
     );
   }
+  const offered = new Map(answer.commands
+    .filter((c) => c && c.builtin && typeof c.name === 'string' && typeof c.description === 'string')
+    .filter((c) => !c.name.startsWith('__') && !NATIVE_ADAPTER_GAPS.has(c.name))
+    .map((c) => [c.name, c]));
+  const missing = WANTED.filter((n) => !offered.has(n));
+  if (missing.length) throw missingError(version, missing);
+  return {
+    readFrom: version,
+    readAt: new Date().toISOString().slice(0, 10),
+    commands: [...WANTED, ...[...offered.keys()].filter((n) => !WANTED.includes(n)).sort()]
+      .map((name) => commandFromCli(offered.get(name))),
+  };
+}
+
+export function build(binPath, { ask = askClaude } = {}) {
+  const records = readRecords(binPath);
+  // No record at all means a bundle this cannot parse, not that every command
+  // was dropped, so the CLI is asked. A bundle that lacks only some still stops here.
+  if (!records.size) return buildFromCli(binPath, { ask });
+  const missing = WANTED.filter((n) => !records.has(n));
+  if (missing.length) throw missingError(claudeVersion(binPath), missing);
   return {
     readFrom: claudeVersion(binPath),
     readAt: new Date().toISOString().slice(0, 10),

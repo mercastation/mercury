@@ -38,6 +38,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { installedBundle, localText, onlyTheStampsMoved, shown } from './read-claude-commands.mjs';
+import { askClaude } from './ask-claude.mjs';
 // The app's name is never typed, here or in what this writes out.
 import { Name } from '../shared/product-name.mjs';
 
@@ -86,9 +87,52 @@ export function claudeVersion(binPath) {
   } catch { return null; }
 }
 
-export function build(binPath) {
-  const { aliases, names } = scan(binPath);
+/** `claude-opus-4-8` -> [4, 8]; a trailing date (`-20251001`) is not a version. */
+function versionOf(id) {
+  return id.replace(/^claude-[a-z]+-?/, '').replace(/-\d{8}$/, '').split('-').filter(Boolean).map(Number);
+}
+
+function olderFirst(a, b) {
+  const x = versionOf(a.id);
+  const y = versionOf(b.id);
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) {
+    const d = (x[i] ?? -1) - (y[i] ?? -1);
+    if (d) return d;
+  }
+  return 0;
+}
+
+/**
+ * The catalog when the bundle holds nothing to parse (scripts/ask-claude.mjs), in
+ * the shape `scan` returns, so `rowsFrom` and every refusal below run unchanged.
+ * `defaultLevel` is null because the answer names none, and renderer/src/effort.ts
+ * lights nothing for null rather than a level an older Claude Code once named.
+ */
+export function catalogFromCli(answer) {
+  if (!Array.isArray(answer?.models)) return null;
+  const aliases = {};
+  const byId = new Map();
+  for (const m of answer.models) {
+    if (!m || typeof m.value !== 'string' || typeof m.resolvedModel !== 'string' || typeof m.displayName !== 'string') continue;
+    if (m.value === 'default') continue;
+    if (!m.value.startsWith('claude-')) aliases[m.value] = m.resolvedModel;
+    const family = m.resolvedModel.match(/^claude-([a-z]+)-/)?.[1];
+    if (!family || byId.has(m.resolvedModel)) continue;
+    byId.set(m.resolvedModel, { id: m.resolvedModel, family, label: m.displayName, defaultLevel: null });
+  }
+  if (!Object.keys(aliases).length) return null;
+  // `rowsFrom` takes the entry before the newest inside a family as the one she
+  // was on before, so each family goes in ascending, as the binary's catalog did.
+  const names = [...byId.values()].sort((a, b) => (a.family === b.family ? olderFirst(a, b) : a.family < b.family ? -1 : 1));
+  return { aliases, names };
+}
+
+export function build(binPath, { ask = askClaude } = {}) {
+  let { aliases, names } = scan(binPath);
   const version = claudeVersion(binPath) ?? 'on this Mac';
+  // A bundle with no alias table to parse is asked instead; whatever the answer,
+  // the refusals below are the ones that decide.
+  if (!aliases) ({ aliases, names } = catalogFromCli(ask(binPath)) ?? { aliases, names });
   if (!aliases) {
     throw new Error(
       `Claude Code ${version} no longer carries the alias table this reads ` +
